@@ -17,3 +17,5 @@ cainjector:
 
 prometheus:
   enabled: true # metrics for the "certificate expires in < 14 days" alert (step 4)
+  servicemonitor:
+    enabled: true

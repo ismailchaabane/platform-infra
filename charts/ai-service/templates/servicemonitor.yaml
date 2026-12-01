@@ -1,0 +1,15 @@
+{{- if .Values.serviceMonitor.enabled }}
+# Prometheus (kube-prometheus-stack, namespace monitoring) scrapes GET /metrics.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: ai-service
+  labels: {{- include "ai-service.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "ai-service.selector" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+{{- end }}

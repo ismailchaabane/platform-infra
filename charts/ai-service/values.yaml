@@ -20,3 +20,7 @@ pdb:
 
 networkPolicy:
   enabled: true
+
+serviceMonitor:
+  enabled: true # needs the monitoring.coreos.com CRDs (kube-prometheus-stack)
+  interval: 15s

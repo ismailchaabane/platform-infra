@@ -28,7 +28,8 @@ prometheus:
     podMonitorSelectorNilUsesHelmValues: false
     ruleSelectorNilUsesHelmValues: false
     probeSelectorNilUsesHelmValues: false
-    retention: 7d
+    # The SLOs are over 30 days, so keep 30 days (size cap wins first if it fills up).
+    retention: 30d
     retentionSize: 8GB # stays under the 10Gi volume
     # k3s-server is the regular VM; k3s-agent is Spot and can be evicted.
     # Monitoring must survive (and record) an agent eviction.
@@ -79,9 +80,25 @@ grafana:
     dashboards:
       enabled: true
       searchNamespace: ALL # ConfigMaps labelled grafana_dashboard=1 anywhere
-  # Public ingress is decided in sub-step 4.3; for now port-forward only.
   ingress:
-    enabled: false
+    enabled: true
+    ingressClassName: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+    hosts: [grafana.platform-infra.duckdns.org]
+    tls:
+      - secretName: grafana-tls
+        hosts: [grafana.platform-infra.duckdns.org]
+  grafana.ini:
+    server:
+      root_url: https://grafana.platform-infra.duckdns.org
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
 
 prometheusOperator:
   resources:
