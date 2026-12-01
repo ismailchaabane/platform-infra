@@ -36,6 +36,8 @@ spec:
                 - sh
                 - -ec
                 - |
+                  # kube-router allows a new pod's IP a few seconds after it starts: wait, don't fail.
+                  for i in $(seq 1 30); do pg_isready -q -h mlflow-postgres -t 2 && break; sleep 2; done
                   for db in mlflow mlflow_auth; do
                     pg_dump -h mlflow-postgres -U mlflow -d "$db" -Fc -Z 6 -f "/backup/$db.dump"
                     pg_restore --list "/backup/$db.dump" > /dev/null   # fails if the dump is unreadable
