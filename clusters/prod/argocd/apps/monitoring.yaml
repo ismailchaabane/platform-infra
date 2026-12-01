@@ -1,0 +1,33 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3" # after cert-manager/sealed-secrets, before apps
+spec:
+  project: default
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 94.3.0 # operator v0.95.2
+      helm:
+        releaseName: kps
+        valueFiles:
+          - $values/clusters/prod/platform/monitoring/values.yaml
+    - repoURL: https://github.com/ismailchaabane/platform-infra.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/ismailchaabane/platform-infra.git
+      targetRevision: main
+      path: clusters/prod/platform/monitoring/manifests # SealedSecrets etc.
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true # Prometheus CRDs exceed the client-side annotation limit

@@ -1,0 +1,99 @@
+# kube-prometheus-stack on a 2-node k3s cluster (2 x D2s_v3: 2 vCPU / 8 GiB each).
+# Chart version is pinned in clusters/prod/argocd/apps/monitoring.yaml.
+
+# k3s runs the scheduler, controller-manager, proxy and its datastore inside
+# one k3s process: there are no pods/endpoints for these, so the scrape
+# targets would be permanently down and their alerts would fire forever.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+
+prometheus:
+  prometheusSpec:
+    # Pick up ServiceMonitors / PodMonitors / rules from every namespace,
+    # not only those carrying this Helm release's label.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    retention: 7d
+    retentionSize: 8GB # stays under the 10Gi volume
+    # k3s-server is the regular VM; k3s-agent is Spot and can be evicted.
+    # Monitoring must survive (and record) an agent eviction.
+    nodeSelector:
+      kubernetes.io/hostname: k3s-server
+    resources:
+      requests: { cpu: 200m, memory: 768Mi }
+      limits: { memory: 1536Mi }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+
+alertmanager:
+  alertmanagerSpec:
+    nodeSelector:
+      kubernetes.io/hostname: k3s-server
+    retention: 120h
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 128Mi }
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 1Gi
+
+grafana:
+  # Admin credentials come from a SealedSecret (manifests/), never the chart default.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  # No persistence: dashboards and datasources are provisioned from git.
+  persistence:
+    enabled: false
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+  sidecar:
+    dashboards:
+      enabled: true
+      searchNamespace: ALL # ConfigMaps labelled grafana_dashboard=1 anywhere
+  # Public ingress is decided in sub-step 4.3; for now port-forward only.
+  ingress:
+    enabled: false
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 48Mi }
+    limits: { memory: 192Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 24Mi }
+    limits: { memory: 64Mi }
