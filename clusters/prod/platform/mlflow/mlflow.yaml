@@ -57,7 +57,7 @@ spec:
             - server
             - --host=0.0.0.0
             - --port=5000
-            - --workers=2
+            - --workers=1 # low traffic; each worker imports all of MLflow (~400 MB)
             - --app-name=basic-auth
             - --serve-artifacts
             - --artifacts-destination=wasbs://mlflow-artifacts@stplatformeud7n1.blob.core.windows.net/
@@ -69,6 +69,10 @@ spec:
             - { name: http, containerPort: 5000 }
           env:
             - { name: MLFLOW_AUTH_CONFIG_PATH, value: /etc/mlflow/basic_auth.ini }
+            # GenAI features we don't use: background job runner (huey consumers) and the AI gateway.
+            # Off = less memory, fewer processes, less attack surface.
+            - { name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION, value: "false" }
+            - { name: MLFLOW_ENABLE_AI_GATEWAY, value: "false" }
             - name: MLFLOW_BACKEND_STORE_URI
               valueFrom: { secretKeyRef: { name: mlflow-server, key: MLFLOW_BACKEND_STORE_URI } }
             - name: MLFLOW_AUTH_ADMIN_PASSWORD
@@ -82,13 +86,16 @@ spec:
             limits: { memory: 1536Mi }
           startupProbe:
             httpGet: { path: /health, port: http }
+            timeoutSeconds: 5
             periodSeconds: 5
             failureThreshold: 36 # up to 3 min (first start creates the auth tables)
           readinessProbe:
             httpGet: { path: /health, port: http }
+            timeoutSeconds: 5
             periodSeconds: 10
           livenessProbe:
             httpGet: { path: /health, port: http }
+            timeoutSeconds: 5
             periodSeconds: 20
             failureThreshold: 3
           securityContext: *sc
