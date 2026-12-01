@@ -22,6 +22,14 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 15 | 2026-12-01 | 3 · ai-service | pytest: `ModuleNotFoundError: No module named 'app'` | `pythonpath = ["."]` in pytest config |
 | 16 | 2026-12-01 | 3 · GitOps | Two installers for the same components (Helm script + ArgoCD) | ArgoCD adopted them; script and Helm records removed |
 | 17 | 2026-12-01 | 3 · GitOps | Requests failed (`502`, timeouts) during rollouts | `preStop` sleep 5 s; 0 failed in the next two rollouts |
+| 18 | 2026-12-01 | 4 · ArgoCD | ArgoCD stuck "Progressing" after adding kube-prometheus-stack | Controller memory 512Mi→1536Mi limit |
+| 19 | 2026-12-01 | 4 · Grafana | Admin password from the SealedSecret rejected (401) | Trailing newline removed, resealed |
+| 20 | 2026-12-01 | 4 · Grafana | Every PVC shows twice; local-path "PVC usage" is the node disk | Filter `job="kubelet"`; TSDB-size rule for Prometheus |
+| 21 | 2026-12-01 | 4 · Uptime | UptimeRobot: ai-service down with `405` | `/health` and `/ready` accept `HEAD` |
+| 22 | 2026-12-01 | 5 · MLflow | `ModuleNotFoundError: No module named 'psycopg'` | Image uses psycopg 3 (SQLAlchemy 2.1 default driver) |
+| 23 | 2026-12-01 | 5 · MLflow | MLflow server `OOMKilled` at 1.5 Gi | 1 worker, job runner + AI gateway off: 379 Mi |
+| 24 | 2026-12-02 | 5 · MLflow | Backup job: Postgres "Connection refused" on every attempt | Wait for Postgres: NetworkPolicy reaches new pods after ~2 s |
+| 25 | 2026-12-02 | 5 · Workstation | Every download times out (pip, curl, gh) but kubectl works | Slow NAT DNS (10–30 s per lookup); worked around, fix noted |
 
 ---
 
@@ -525,3 +533,64 @@ That's correct: the service was healthy, it just refused one HTTP method.
 
 **Lesson.** Test health endpoints the way the real checkers call them. An external monitor is worth having for
 exactly this: it tests from the outside, the way a stranger's tool does.
+
+## 22. MLflow: `ModuleNotFoundError: No module named 'psycopg'`
+
+**Symptom.** First deploy of MLflow: the `db-upgrade` init container crashed with
+`sqlalchemy/dialects/postgresql/psycopg.py ... import psycopg → ModuleNotFoundError`. The image had
+`psycopg2-binary` installed.
+
+**Cause.** SQLAlchemy 2.1 changed the default driver for a plain `postgresql://` URL from psycopg2 to
+**psycopg (version 3)**. MLflow 3.18 pulls SQLAlchemy 2.1, so the URL asked for a driver the image didn't have.
+
+**Fix.** `images/mlflow/requirements.txt`: `psycopg[binary]==3.3.9` instead of psycopg2. The alternative
+(`postgresql+psycopg2://`) would have meant resealing the secrets, and psycopg 3 is the maintained driver anyway.
+
+**Lesson.** Pin the driver *and* know which one the URL scheme picks. A dependency's minor version can change a default.
+
+## 23. MLflow server `OOMKilled` at 1.5 Gi
+
+**Symptom.** MLflow started, then the startup probe timed out and the container was killed: `OOMKilled`,
+CPU at 1.9 cores while starting, `kubectl exec` failing with "procReady not received (possibly OOM-killed)".
+
+**Cause.** MLflow 3.x is mostly a GenAI platform now. Out of the box `mlflow server` starts the uvicorn
+parent, N workers (each importing all of MLflow), **plus** a background job runner (huey consumers) and the AI
+gateway. With `--workers=2` that went over 1.5 Gi.
+
+**Fix.** `--workers=1` (the traffic is a few requests per training run), `MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`,
+`MLFLOW_ENABLE_AI_GATEWAY=false`, probe timeout 5 s. Steady state: **379 Mi**, no restarts.
+Turning off unused features also reduces what's exposed.
+
+**Lesson.** Read the startup logs of a new component: every "backend discovered", "started process" line is
+memory. Turn off what you don't use.
+
+## 24. Backup job: Postgres "Connection refused" on every attempt
+
+**Symptom.** First manual run of the backup CronJob: `pg_dump: connection to server at "mlflow-postgres" ...
+Connection refused`, 3 attempts, job failed. The MLflow server was talking to the same Postgres fine.
+
+**Debugging.** A test pod with the same label (`app=mlflow-postgres-backup`) running `pg_isready` in a loop:
+attempt 1 "no response", attempt 2 (2 s later) "accepting connections". So the policy allowed it, just not yet.
+
+**Cause.** k3s enforces NetworkPolicy with kube-router, which adds a new pod's IP to its allow-lists a
+couple of seconds after the pod starts. A short-lived job that connects in its first second hits the
+default-deny rule (rejected → "Connection refused"). Each retry is a new pod with a new IP, so it lost the race again.
+
+**Fix.** The backup script waits for `pg_isready` (up to 60 s) before dumping. Same pattern needed for every
+short-lived job behind a NetworkPolicy (the training job in step 5.3).
+
+**Lesson.** "Connection refused" behind a NetworkPolicy isn't always a wrong policy. Test with the same labels
+and a retry loop to tell "blocked" from "not yet".
+
+## 25. Workstation: every download times out but kubectl works
+
+**Symptom.** On the local VM, `uv pip install`, `curl https://github.com` and `gh` timed out
+(`operation timed out`, 25 s), while `kubectl` to the cluster worked.
+
+**Debugging.** `getent ahostsv4 github.com` took 10 s, `getent ahostsv6` 30 s. `curl --resolve github.com:443:<ip>`
+answered in 50 ms. So the network was fine and DNS was slow: the VMware NAT resolver (`192.168.172.2`).
+
+**Workaround.** Longer timeouts (`git push`, `gh` still work, slowly), and tool lookups (image tags, MLflow
+options) run in a throwaway pod **in the cluster**, which has normal DNS.
+
+**Fix (on the workstation, needs sudo, until reboot):** `sudo resolvectl dns ens33 1.1.1.1 9.9.9.9`.

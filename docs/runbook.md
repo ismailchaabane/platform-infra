@@ -11,7 +11,7 @@ k() { kubectl "$@"; }
 ```
 
 Links: [Grafana](https://grafana.platform-infra.duckdns.org) · [ArgoCD](https://argocd.platform-infra.duckdns.org) ·
-[SLOs](slo.md) · [Troubleshooting log](troubleshooting.md)
+[SLOs](slo.md) · [MLflow](mlflow.md) · [Troubleshooting log](troubleshooting.md)
 
 **Where alerts arrive:** email (Alertmanager → Gmail SMTP; config sealed, template in
 `clusters/prod/platform/monitoring/alertmanager.yaml.tmpl`). Independently of the cluster, **UptimeRobot**
@@ -188,6 +188,69 @@ k -n cert-manager logs deploy/cert-manager --since=1h | grep -iE "error|fail" | 
 new one). Check the issued date with `k -n <ns> get secret <tls-secret> -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -dates`.
 
 **Fixed when:** the certificate is Ready and `notAfter` is ~90 days away.
+
+## MLflowDown
+
+`MLflowPostgresDown` also points here.
+
+**Means:** the MLflow server (or its Postgres) has had no ready replica for 10 min (5 min for Postgres).
+Training runs and model promotion fail. **ai-service keeps serving**: it has its model in memory and only
+talks to MLflow when a new champion is promoted. Severity: warning.
+
+**Confirm:**
+```bash
+k -n mlflow get pods -o wide
+k -n mlflow describe pod -l app=mlflow | sed -n '/Last State/,/Ready:/p;/Events:/,$p'
+k -n mlflow logs deploy/mlflow --tail=50
+```
+
+**Likely causes:**
+1. `OOMKilled`: see [troubleshooting #23](troubleshooting.md#23-mlflow-server-oomkilled-at-15-gi). Check that
+   the job runner and the AI gateway are still off.
+2. Postgres down. MLflow fails its DB connection on start; `k -n mlflow logs mlflow-postgres-0`. Disk full on
+   k3s-server: [NodeDiskUsageHigh](#nodediskusagehigh).
+3. SAS token expired (2027-12-01): artifact uploads/downloads fail with `AuthenticationFailed` in the logs,
+   the UI still works. Run `./scripts/seal-mlflow-secrets.sh sas`, commit, restart the deployment.
+
+**Fixed when:** `curl -s -o /dev/null -w '%{http_code}' https://mlflow.platform-infra.duckdns.org/health` → 200
+and the alert resolves.
+
+## MLflowBackupMissing
+
+**Means:** no successful Postgres backup for more than 26 h. Severity: warning (data isn't lost yet, but the
+next incident could lose a day or more of runs).
+
+**Confirm:**
+```bash
+k -n mlflow get cronjob mlflow-postgres-backup
+k -n mlflow get jobs --sort-by=.metadata.creationTimestamp | tail -3
+k -n mlflow logs job/<last-job> -c dump; k -n mlflow logs job/<last-job> -c upload
+```
+
+**Likely causes:** the VMs were off for longer than the 1 h catch-up window (expected, nothing to do: run it
+by hand), SAS expired (`403` in the upload log, see above), Postgres down.
+
+**Do:** fix the cause, then run a backup now: `k -n mlflow create job --from=cronjob/mlflow-postgres-backup backup-manual-$(date +%s)`.
+
+**Fixed when:** the job completes and the alert resolves.
+
+## MLflow restore
+
+For a **real** restore (Postgres volume lost or data corrupted). Practise with
+`./scripts/mlflow-restore-test.sh` first; it only touches a throwaway namespace.
+
+1. Stop writers: `k -n mlflow scale deploy/mlflow --replicas=0` (and suspend the training CronJob).
+2. If the volume is gone, let ArgoCD recreate the StatefulSet. Postgres starts empty with the same password
+   from the SealedSecret.
+3. Pick the backup (`az storage blob list --auth-mode key --account-name <sa> -c db-backups --prefix mlflow/ -o table`),
+   download both `.dump` files, then:
+   ```bash
+   for db in mlflow mlflow_auth; do
+     k -n mlflow exec -i mlflow-postgres-0 -- pg_restore -U mlflow -d $db --clean --if-exists --no-owner < $db.dump
+   done
+   ```
+4. `k -n mlflow scale deploy/mlflow --replicas=1`, log in, check the latest runs and the `champion` alias.
+5. Postmortem: what was lost (runs since the backup), how long it took.
 
 ---
 
