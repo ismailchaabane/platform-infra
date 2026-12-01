@@ -37,7 +37,7 @@ spec:
       initContainers:
         # Schema migrations for the tracking DB (idempotent). The auth DB migrates itself on start.
         - name: db-upgrade
-          image: ghcr.io/ismailchaabane/mlflow:3.18.0-f6c775b18848
+          image: ghcr.io/ismailchaabane/mlflow:3.18.0-d1cae8ef27bc
           command: ["sh", "-c", 'exec mlflow db upgrade "$MLFLOW_BACKEND_STORE_URI"']
           envFrom:
             - secretRef: { name: mlflow-server }
@@ -52,7 +52,7 @@ spec:
             - { name: tmp, mountPath: /tmp }
       containers:
         - name: mlflow
-          image: ghcr.io/ismailchaabane/mlflow:3.18.0-f6c775b18848
+          image: ghcr.io/ismailchaabane/mlflow:3.18.0-d1cae8ef27bc
           args:
             - server
             - --host=0.0.0.0
