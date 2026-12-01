@@ -1,0 +1,14 @@
+# Managed by Ansible (playbooks/k3s.yml). Changes here restart k3s.
+write-kubeconfig-mode: "0600"
+node-ip: {{ private_ip }}
+node-external-ip: {{ ansible_host }}
+# Without this, k3s advertises the external IP as the API endpoint, so pods reach the API
+# through the public IP and the Azure NSG drops it (6443 is only open to admin IPs).
+advertise-address: {{ private_ip }}
+cluster-cidr: {{ k3s_cluster_cidr }}
+service-cidr: {{ k3s_service_cidr }}
+tls-san:
+  - {{ ansible_host }}
+  - {{ private_ip }}
+# Ingress: k3s's bundled Traefik is kept (ingress-nginx was retired upstream in March 2026).
+# Exposed on ports 80/443 of every node by k3s's ServiceLB.

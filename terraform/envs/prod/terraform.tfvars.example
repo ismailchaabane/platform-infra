@@ -1,0 +1,24 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+subscription_id = "00000000-0000-0000-0000-000000000000"
+location        = "spaincentral"
+
+# Your public IP: curl -s ifconfig.me
+admin_cidrs = ["203.0.113.7/32"]
+
+ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+
+# Gives <prefix>-k3s-server.spaincentral.cloudapp.azure.com etc.
+dns_prefix = "ismail-platform"
+
+# Defaults: 2 x Standard_D2s_v3. Spot quota in Spain Central is only 3 vCPUs,
+# so only one node can be Spot:
+#   server: regular price, zone 1 (control plane, must not be evicted)
+#   agent:  Spot, zone 2 (evictions become chaos events)
+# nodes = {
+#   k3s-server = { role = "server", zone = "1", spot = false }
+#   k3s-agent  = { role = "agent",  zone = "2", spot = true }
+# }
+
+# DevTestLab shutdown schedules are not available in Spain Central, so this must stay null there.
+# Stop the VMs with: ./scripts/up.sh --down
+auto_shutdown_time = null

@@ -1,0 +1,24 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+backend.hcl
+crash.log
+*.tfplan
+
+# Kubernetes / secrets
+ansible/inventory.ini
+kubeconfig*
+*.kubeconfig
+*.pem
+*.key
+
+# ML / data
+*.pkl
+*.onnx
+*.joblib
+data/
+datasets/
+.venv/

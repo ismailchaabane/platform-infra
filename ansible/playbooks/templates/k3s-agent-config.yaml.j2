@@ -1,0 +1,5 @@
+# Managed by Ansible (playbooks/k3s.yml). Changes here restart k3s-agent.
+server: https://{{ hostvars[groups['server'][0]].private_ip }}:6443
+token: {{ k3s_token }}
+node-ip: {{ private_ip }}
+node-external-ip: {{ ansible_host }}

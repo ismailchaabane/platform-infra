@@ -1,0 +1,17 @@
+---
+# k3s release channel (stable) or an exact version like "v1.33.5+k3s1".
+# Pin an exact version once the cluster works, so a rebuild gives the same cluster.
+k3s_channel: stable
+k3s_version: "v1.37.2+k3s1"   # pinned 2026-12-01 (first install from the stable channel)
+
+# Must match terraform/modules/network (subnet_cidr). Nodes talk to each other freely inside it.
+node_subnet_cidr: 10.10.1.0/24
+# k3s defaults. UFW must allow pod and service traffic or networking between nodes breaks.
+k3s_cluster_cidr: 10.42.0.0/16
+k3s_service_cidr: 10.43.0.0/16
+
+# Where the kubeconfig is copied on your machine (outside the repo, never committed).
+kubeconfig_local_path: "{{ lookup('env', 'HOME') }}/.kube/platform.yaml"
+
+fail2ban_maxretry: 5
+fail2ban_bantime: 1h

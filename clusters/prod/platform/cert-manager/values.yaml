@@ -1,0 +1,19 @@
+# jetstack/cert-manager, version pinned in scripts/install-platform.sh
+crds:
+  enabled: true
+  keep: true # deleting the release must never delete every Certificate in the cluster
+
+resources:
+  requests: { cpu: 10m, memory: 64Mi }
+  limits: { memory: 256Mi }
+webhook:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+cainjector:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+prometheus:
+  enabled: true # metrics for the "certificate expires in < 14 days" alert (step 4)

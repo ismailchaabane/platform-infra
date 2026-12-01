@@ -1,0 +1,7 @@
+# sealed-secrets/sealed-secrets, version pinned in scripts/install-platform.sh
+# The name kubeseal looks for by default, so `kubeseal` works without extra flags.
+fullnameOverride: sealed-secrets-controller
+
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 128Mi }

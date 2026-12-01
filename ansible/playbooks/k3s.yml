@@ -1,0 +1,232 @@
+---
+# Harden the nodes, install k3s (server on [server], agent on [agent]) and copy the kubeconfig back.
+# Idempotent: re-running it changes nothing.
+#
+#   cd ansible && ansible-playbook playbooks/k3s.yml
+
+- name: Harden all nodes
+  hosts: k3s
+  become: true
+  tasks:
+    - name: Wait for cloud-init to finish (first boot installs packages)
+      ansible.builtin.command: cloud-init status --wait
+      changed_when: false
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name: [unattended-upgrades, ufw, fail2ban, curl, ca-certificates]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enable automatic security updates
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        mode: "0644"
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+
+    - name: SSH - keys only, no root, no passwords
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-hardening.conf
+        mode: "0644"
+        content: |
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+          PubkeyAuthentication yes
+          MaxAuthTries 3
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Restart ssh
+
+    - name: fail2ban - ban repeated SSH failures
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.d/sshd.local
+        mode: "0644"
+        content: |
+          [sshd]
+          enabled  = true
+          backend  = systemd
+          maxretry = {{ fail2ban_maxretry }}
+          bantime  = {{ fail2ban_bantime }}
+      notify: Restart fail2ban
+
+    - name: fail2ban running
+      ansible.builtin.service:
+        name: fail2ban
+        state: started
+        enabled: true
+
+    # The Azure NSG is the outer firewall; UFW is the second layer on each VM.
+    # SSH is allowed before UFW is enabled so the play never locks itself out.
+    - name: UFW - allow SSH, HTTP(S) and the k8s API
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+      loop: ["22", "80", "443", "6443"]
+
+    - name: UFW - allow node subnet, pod and service networks
+      community.general.ufw:
+        rule: allow
+        from_ip: "{{ item }}"
+      loop:
+        - "{{ node_subnet_cidr }}"
+        - "{{ k3s_cluster_cidr }}"
+        - "{{ k3s_service_cidr }}"
+
+    - name: UFW - allow routed (forwarded) pod traffic
+      ansible.builtin.lineinfile:
+        path: /etc/default/ufw
+        regexp: "^DEFAULT_FORWARD_POLICY="
+        line: 'DEFAULT_FORWARD_POLICY="ACCEPT"'
+      notify: Reload ufw
+
+    - name: UFW - deny other inbound, then enable
+      community.general.ufw:
+        state: enabled
+        default: deny
+        direction: incoming
+
+  handlers:
+    - name: Restart ssh
+      ansible.builtin.service:
+        name: ssh
+        state: restarted
+
+    - name: Restart fail2ban
+      ansible.builtin.service:
+        name: fail2ban
+        state: restarted
+
+    - name: Reload ufw
+      community.general.ufw:
+        state: reloaded
+
+- name: k3s server
+  hosts: server
+  become: true
+  tasks:
+    - name: k3s config directory
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: "0755"
+
+    - name: k3s config
+      ansible.builtin.template:
+        src: templates/k3s-server-config.yaml.j2
+        dest: /etc/rancher/k3s/config.yaml
+        mode: "0600"
+      notify: Restart k3s
+
+    - name: Download the k3s install script
+      ansible.builtin.get_url:
+        url: https://get.k3s.io
+        dest: /usr/local/src/k3s-install.sh
+        mode: "0755"
+
+    - name: Install k3s server
+      ansible.builtin.command: /usr/local/src/k3s-install.sh
+      args:
+        creates: /usr/local/bin/k3s
+      environment:
+        INSTALL_K3S_CHANNEL: "{{ k3s_channel }}"
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+        INSTALL_K3S_EXEC: server
+
+    - name: Wait for the API server
+      ansible.builtin.wait_for:
+        port: 6443
+        host: 127.0.0.1
+        timeout: 180
+
+    - name: Read the join token
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/node-token
+      register: node_token
+      no_log: true
+
+    - name: Share the token with the agents
+      ansible.builtin.set_fact:
+        k3s_token: "{{ node_token.content | b64decode | trim }}"
+      no_log: true
+
+  handlers:
+    - name: Restart k3s
+      ansible.builtin.service:
+        name: k3s
+        state: restarted
+
+- name: k3s agents
+  hosts: agent
+  become: true
+  vars:
+    k3s_token: "{{ hostvars[groups['server'][0]].k3s_token }}"
+  tasks:
+    - name: k3s config directory
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: "0755"
+
+    - name: k3s agent config
+      ansible.builtin.template:
+        src: templates/k3s-agent-config.yaml.j2
+        dest: /etc/rancher/k3s/config.yaml
+        mode: "0600"
+      no_log: true
+      notify: Restart k3s-agent
+
+    - name: Download the k3s install script
+      ansible.builtin.get_url:
+        url: https://get.k3s.io
+        dest: /usr/local/src/k3s-install.sh
+        mode: "0755"
+
+    - name: Install k3s agent
+      ansible.builtin.command: /usr/local/src/k3s-install.sh
+      args:
+        creates: /usr/local/bin/k3s
+      environment:
+        INSTALL_K3S_CHANNEL: "{{ k3s_channel }}"
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+        INSTALL_K3S_EXEC: agent
+
+  handlers:
+    - name: Restart k3s-agent
+      ansible.builtin.service:
+        name: k3s-agent
+        state: restarted
+
+- name: Cluster ready + kubeconfig on my machine
+  hosts: server
+  become: true
+  tasks:
+    - name: Wait until every node is Ready
+      ansible.builtin.command: k3s kubectl wait --for=condition=Ready node --all --timeout=300s
+      changed_when: false
+
+    - name: Read the kubeconfig
+      ansible.builtin.slurp:
+        src: /etc/rancher/k3s/k3s.yaml
+      register: kubeconfig
+      no_log: true
+
+    - name: Local ~/.kube directory
+      ansible.builtin.file:
+        path: "{{ kubeconfig_local_path | dirname }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false
+
+    - name: Write it locally, pointing at the server's public IP
+      ansible.builtin.copy:
+        dest: "{{ kubeconfig_local_path }}"
+        mode: "0600"
+        content: "{{ kubeconfig.content | b64decode | replace('https://127.0.0.1:6443', 'https://' + ansible_host + ':6443') | replace(': default', ': platform') }}"
+      delegate_to: localhost
+      become: false
+      no_log: true

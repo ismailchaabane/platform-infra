@@ -1,0 +1,262 @@
+# Troubleshooting log
+
+Every real problem hit while building the platform: what happened, why, and how it was fixed.
+Newest at the bottom. Screenshots referenced are in the project's `screenshots/` folder.
+
+| # | Date | Step | Problem | Fix |
+|---|---|---|---|---|
+| 1 | 2026-11-30 | 1 · Terraform | Spot quota too small for two Spot nodes | Server on regular price, agent on Spot |
+| 2 | 2026-11-30 | 1 · Terraform | `terraform validate`: "Module not installed" | `terraform init -backend=false` before validate |
+| 3 | 2026-11-30 | 1 · Setup | SSH key saved inside the repo folder | Moved to `~/.ssh/id_ed25519` |
+| 4 | 2026-12-01 | 1 · Terraform | Spot VM: `SkuNotAvailable` in zone 2 | Agent moved to zone 3 |
+| 5 | 2026-12-01 | 1 · Terraform | `PublicIPAddressCannotBeDeleted` on zone change | `replace_triggered_by` on the NIC |
+| 6 | 2026-12-01 | 1 · Terraform | Spot VM: `OSProvisioningTimedOut` | Deleted the broken VM, re-applied; boot diagnostics added |
+| 7 | 2026-12-01 | 1 · Terraform | Auto-shutdown: `LocationNotAvailableForResourceType` | Disabled (`auto_shutdown_time = null`) |
+| 8 | 2026-12-01 | 1 · Git | Real email inside a public `.example` file | Replaced with a placeholder before the first commit |
+| 9 | 2026-12-01 | 2 · k3s | Pods can't reach the Kubernetes API (`10.43.0.1:443` timeout) | `advertise-address` = private IP |
+| 10 | 2026-12-01 | 2 · Helm | Sealed Secrets chart repo returns 404 | Chart moved to `bitnami.github.io/sealed-secrets` |
+
+---
+
+## 1. Spot quota too small for two Spot nodes
+
+**Symptom.** The plan was two `Standard_D2s_v3` (2 vCPU each) Spot VMs in Spain Central.
+The subscription's quotas: *Total Regional Low-priority (Spot) vCPUs* = **3**, *Standard DSv3 Family vCPUs* = **4**.
+
+**Cause.** Two Spot D2s v3 need 4 Spot vCPUs; the Spot quota is 3.
+
+**Fix.** Only one node runs on Spot:
+- `k3s-server`: regular price, zone 1. It runs the control plane, so it must never be evicted.
+- `k3s-agent`: Spot, zone 2. Its evictions are used as real chaos events in step 6.
+
+`terraform/envs/prod/variables.tf`, `nodes` default:
+```hcl
+k3s-server = { role = "server", zone = "1", spot = false }
+k3s-agent  = { role = "agent", zone = "2", spot = true }
+```
+
+**Lesson.** Check quotas (`az vm list-usage -l <region> -o table`) before designing the node layout.
+Screenshot: `step1-03-quota-spaincentral.png`.
+
+---
+
+## 2. `terraform validate`: "Module not installed"
+
+**Symptom.**
+```
+Error: Module not installed
+  on main.tf line 7: module "network" {
+This module is not yet installed. Run "terraform init" to install all modules required by this configuration.
+```
+
+**Cause.** The directory had never been initialised, so local modules and providers weren't installed.
+
+**Fix.** `terraform init -backend=false` installs modules and providers without touching any backend or
+state, which is all `validate` needs (it's also what CI does). The real init later is
+`terraform init -reconfigure -backend-config=backend.hcl`; `-reconfigure` is needed because the
+directory was first initialised without a backend.
+
+---
+
+## 3. SSH key saved inside the repo folder
+
+**Symptom.** At `Enter file in which to save the key (/home/ubuntu/.ssh/id_ed25519):` the answer was `key`,
+so `ssh-keygen` wrote `key` and `key.pub` into the current folder (`terraform/bootstrap/`), inside the repo.
+The "randomart" box (`+--[ED25519 256]--+`) was also mistaken for the key itself.
+
+**Cause.** A relative file name at that prompt is relative to the current directory. The randomart is only a
+visual fingerprint, not the key.
+
+**Fix.** Moved both files and set permissions:
+```bash
+mv key     ~/.ssh/id_ed25519      && chmod 600 ~/.ssh/id_ed25519
+mv key.pub ~/.ssh/id_ed25519.pub  && chmod 644 ~/.ssh/id_ed25519.pub
+ssh-keygen -l -f ~/.ssh/id_ed25519.pub   # same fingerprint as the private key = matching pair
+```
+`terraform.tfvars` keeps `ssh_public_key_path = "~/.ssh/id_ed25519.pub"`.
+
+**Lesson.** Press Enter at that prompt to accept the default. A private key inside a repo is one `git add .` away from being public.
+
+---
+
+## 4. Spot VM: `SkuNotAvailable` in zone 2
+
+**Symptom.** First `terraform apply`: everything was created except the agent VM.
+```
+Error: creating Linux Virtual Machine "vm-k3s-agent"
+code: SkuNotAvailable
+"Following SKUs have failed for Capacity Restrictions: Standard_D2s_v3 is currently not available
+ in location 'SpainCentral'. Please try another size or deploy to a different location or different zone."
+```
+
+**Cause.** Azure had no spare **Spot capacity** for that size in zone 2 at that moment. Quota is not
+capacity: quota says what you may use, capacity is what Azure can actually give right now.
+
+**Fix.** Override the agent's zone in `terraform.tfvars` and re-plan:
+```hcl
+nodes = {
+  k3s-server = { role = "server", zone = "1", spot = false }
+  k3s-agent  = { role = "agent", zone = "3", spot = true }
+}
+```
+Screenshot: `step1-06-spot-capacity-error-and-fix.png`.
+
+**Lesson.** Spot capacity changes by zone and by hour. Keep the zone a variable so moving is a one-line change.
+If no zone works, try a different Spot size (e.g. `Standard_D2as_v5`) after checking its quota.
+
+---
+
+## 5. `PublicIPAddressCannotBeDeleted` when changing the zone
+
+**Symptom.** Applying the zone change:
+```
+Error: deleting Public IP Address "pip-k3s-agent": unexpected status 400
+PublicIPAddressCannotBeDeleted: Public IP address ... can not be deleted since it is still allocated to
+resource .../networkInterfaces/nic-k3s-agent/ipConfigurations/primary.
+```
+
+**Cause.** A Standard public IP is **zonal**, so a zone change forces Terraform to replace it. Terraform
+planned to delete the IP and only *update* the NIC that uses it. Azure refuses to delete an IP that a NIC still holds.
+
+**Fix.** In `terraform/modules/vm/main.tf`, replace the NIC whenever its public IP is replaced. Terraform then
+destroys the NIC first, then the IP, and recreates both:
+```hcl
+resource "azurerm_network_interface" "this" {
+  # ...
+  lifecycle {
+    replace_triggered_by = [azurerm_public_ip.this.id]
+  }
+}
+```
+New plan: `5 to add, 0 to change, 2 to destroy`; the apply log showed NIC and IP destroyed and recreated cleanly.
+
+**Lesson.** When Azure refuses to delete a resource that's still in use, fix the order in Terraform
+(`replace_triggered_by` / dependencies) instead of detaching it by hand, so the fix also works next time.
+
+---
+
+## 6. Spot VM: `OSProvisioningTimedOut`
+
+**Symptom.** The agent VM showed `VM running` but stayed `Creating` for about 20 minutes, didn't answer SSH
+(neither from outside nor from the server over the private network), then:
+```
+Status: "OSProvisioningTimedOut"
+Message: "OS Provisioning for VM 'vm-k3s-agent' did not finish in the allotted time."
+```
+Then, trying to enable boot diagnostics on it:
+```
+OS provisioning failure has reached terminal state and is non-recoverable for VM 'vm-k3s-agent'.
+Consider deleting and recreating this virtual machine.
+```
+
+**Cause.** The VM never booted far enough to report "ready" to Azure. The exact reason couldn't be seen,
+because **boot diagnostics were off**, so there was no serial log. The same image and cloud-init booted fine
+on the server, which points to the host it landed on rather than our config.
+
+**Fix.**
+1. Terraform hadn't saved the failed VM in its state, but it existed in Azure, so a plain apply would fail
+   with "already exists". Deleted the broken VM and its OS disk (the NIC and IP are managed by Terraform and stayed):
+   ```bash
+   az vm delete   -g rg-platform-prod -n vm-k3s-agent     --yes
+   az disk delete -g rg-platform-prod -n osdisk-k3s-agent --yes
+   ```
+2. Added boot diagnostics to `terraform/modules/vm/main.tf` (Azure-managed storage, no extra account):
+   ```hcl
+   boot_diagnostics {}
+   ```
+3. `terraform plan` + `apply`: the agent VM was created in **48 s** on the retry.
+
+**Lesson.** Always enable boot diagnostics. Without the serial log, a VM stuck at boot is a black box.
+Read it with `az vm boot-diagnostics get-boot-log -g <rg> -n <vm>`.
+
+---
+
+## 7. Auto-shutdown: `LocationNotAvailableForResourceType`
+
+**Symptom.** The VMs were created, but both shutdown schedules failed:
+```
+LocationNotAvailableForResourceType: The provided location 'spaincentral' is not available for resource
+type 'Microsoft.DevTestLab/schedules'.
+```
+(This also hit the server during the first apply, hidden behind error 4.)
+
+**Cause.** The "auto-shutdown" feature for VMs is a DevTestLab resource, and Microsoft doesn't offer it in Spain Central.
+
+**Fix.** Disabled it, so every apply doesn't fail on it: `auto_shutdown_time = null` (the default in
+`variables.tf`, in `terraform.tfvars` and in the `.example`). Then `terraform plan` → **No changes**.
+VMs are stopped with `./scripts/up.sh --down` until a replacement exists.
+
+**Lesson.** Not every Azure feature exists in every region. Check the provider list of the resource type before choosing a region.
+**Follow-up:** replace it with a scheduled job (e.g. a GitHub Actions cron running `az vm deallocate`).
+
+---
+
+## 8. Real email inside a public `.example` file
+
+**Symptom.** A pre-commit scan of every file that git would commit found a real email address in
+`terraform/bootstrap/terraform.tfvars.example`.
+
+**Cause.** The real value was typed into the example file instead of only into the git-ignored `terraform.tfvars`.
+
+**Fix.** Put the placeholder back (`alert_emails = ["you@example.com"]`). The real address stays in
+`terraform.tfvars`, so the budget alerts still work.
+
+**Lesson.** Before the first push, scan what will be committed, not just what's ignored:
+```bash
+git ls-files -co --exclude-standard | xargs grep -n -I -E '<subscription-id>|<your-ip>|@|PRIVATE KEY|password'
+```
+
+---
+
+## 9. Pods can't reach the Kubernetes API
+
+**Symptom.** After installing cert-manager, `cert-manager-cainjector`, `metrics-server` and `local-path-provisioner`
+were in `CrashLoopBackOff`; CoreDNS was `0/1` with `Plugins not ready: "kubernetes"`.
+```
+failed to get server groups: Get "https://10.43.0.1:443/api": dial tcp 10.43.0.1:443: i/o timeout
+```
+
+**Debugging.**
+1. From a test pod: the API on the **node's private IP** (`https://10.10.1.4:6443`) answered (`401`, expected),
+   but the **service IP** (`https://10.43.0.1`) timed out. So it wasn't UFW, it was where the service pointed.
+2. kube-proxy's iptables rules for `10.43.0.1` existed.
+3. The `kubernetes` service's endpoint was the server's **public** IP:
+   ```bash
+   kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes \
+     -o jsonpath='{.items[0].endpoints[*].addresses}'
+   ```
+
+**Cause.** The k3s config sets `node-external-ip` to the public IP, and k3s then **advertises the public IP
+as the API address**. Pod traffic to the API went out to the public IP, where the Azure NSG only allows port
+6443 from the admin's IP, so it was dropped.
+
+**Fix.** `ansible/playbooks/templates/k3s-server-config.yaml.j2`:
+```yaml
+advertise-address: {{ private_ip }}
+```
+Re-ran the playbook (it restarted k3s), deleted the crashing pods, and all pods became `Running`. The endpoint
+is now `10.10.1.4`. External `kubectl` still works because the public IP is in `tls-san`.
+Screenshot: `step2-07-debug-advertise-address.png`.
+
+**Lesson.** On cloud VMs behind NAT, set the internal address explicitly (`node-ip`, `advertise-address`) and
+the public one only where it's meant for outside traffic.
+
+---
+
+## 10. Sealed Secrets chart repo returns 404
+
+**Symptom.**
+```
+Error: looks like "https://bitnami-labs.github.io/sealed-secrets" is not a valid chart repository or
+cannot be reached: ... index.yaml : 404 Not Found
+```
+
+**Cause.** The project moved its Helm repository. The project's current README uses the new URL.
+
+**Fix.**
+```bash
+helm repo add sealed-secrets https://bitnami.github.io/sealed-secrets
+```
+The chart is pinned (`2.22.0`, app `v0.41.2`) in `scripts/install-platform.sh`.
+
+**Lesson.** When a well-known URL breaks, check the project's own current README or releases instead of old blog posts.

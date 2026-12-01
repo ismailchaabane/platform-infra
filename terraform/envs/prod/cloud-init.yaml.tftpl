@@ -1,0 +1,12 @@
+#cloud-config
+# First-boot only. Hardening and k3s are done by Ansible (step 2), not here.
+hostname: ${hostname}
+package_update: true
+package_upgrade: true
+packages:
+  - curl
+  - ca-certificates
+  - python3   # needed by Ansible
+timezone: Europe/Madrid
+ssh_pwauth: false
+disable_root: true
