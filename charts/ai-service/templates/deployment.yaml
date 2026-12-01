@@ -17,6 +17,7 @@ spec:
       labels: {{- include "ai-service.labels" . | nindent 8 }}
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -45,6 +46,12 @@ spec:
           readinessProbe:
             httpGet: { path: /ready, port: http }
             periodSeconds: 5
+          # On shutdown, keep serving for a few seconds while Traefik and the endpoints controller
+          # stop routing to this pod; otherwise the last requests hit a closed port (troubleshooting #17).
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           resources: {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
