@@ -365,7 +365,8 @@
             },
             "thresholdsStyle": {
               "mode": "dashed"
-            }
+            },
+            "axisSoftMax": 20
           },
           "color": {
             "mode": "palette-classic"
@@ -459,7 +460,8 @@
                 "color": "green"
               }
             ]
-          }
+          },
+          "max": 1
         },
         "overrides": []
       },
@@ -803,7 +805,8 @@
             },
             "thresholdsStyle": {
               "mode": "dashed"
-            }
+            },
+            "axisSoftMax": 20
           },
           "color": {
             "mode": "palette-classic"
@@ -897,7 +900,8 @@
                 "color": "green"
               }
             ]
-          }
+          },
+          "max": 1
         },
         "overrides": []
       },

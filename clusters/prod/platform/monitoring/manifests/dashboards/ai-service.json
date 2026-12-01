@@ -465,7 +465,8 @@
             },
             "thresholdsStyle": {
               "mode": "dashed"
-            }
+            },
+            "axisSoftMax": 0.01
           },
           "color": {
             "mode": "palette-classic"

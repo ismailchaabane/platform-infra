@@ -141,9 +141,11 @@ ssh <node> 'df -h / && sudo du -xh --max-depth=2 /var/lib/rancher 2>/dev/null | 
 ## PersistentVolumeUsageHigh
 
 **Means:** a PVC is more than 80% full. Two rules use this section:
-- `PersistentVolumeUsageHigh`: volumes that report kubelet stats (CSI volumes).
-- `PrometheusVolumeUsageHigh`: the Prometheus 10 Gi local-path volume (local-path doesn't report kubelet
-  stats, so the TSDB's own size is used).
+- `PersistentVolumeUsageHigh`: kubelet volume stats. Exact for CSI volumes; for local-path PVCs (plain
+  directories on the node disk) kubelet reports the whole disk, so it then fires together with
+  [NodeDiskUsageHigh](#nodediskusagehigh): treat it as that.
+- `PrometheusVolumeUsageHigh`: the Prometheus 10 Gi local-path volume, computed from the TSDB's own size
+  against the 10 Gi request (the only real fill level for a local-path PVC).
 
 **Do (Prometheus):** retention is 30 days with an 8 GB size cap, so Prometheus deletes old data before the
 volume fills. If the alert fires anyway, something adds a lot of series (high-cardinality labels):

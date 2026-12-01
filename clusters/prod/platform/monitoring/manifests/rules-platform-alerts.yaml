@@ -52,10 +52,13 @@ spec:
           runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#nodediskusagehigh
           dashboard_url: https://grafana.platform-infra.duckdns.org/d/platform-cluster
       - alert: PersistentVolumeUsageHigh
-        # kubelet volume stats (CSI volumes). local-path (hostPath) volumes don't report them,
-        # which is why the Prometheus volume has its own rule below.
+        # kubelet volume stats. For local-path PVCs (plain directories) kubelet reports the whole node
+        # disk, so this then duplicates NodeDiskUsageHigh; it's exact for CSI volumes. The Prometheus PVC
+        # has its own rule below. job="kubelet": k3s' apiserver endpoint repeats kubelet metrics.
         expr: |
-          kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes > 0.80
+          max by (namespace, persistentvolumeclaim) (
+            kubelet_volume_stats_used_bytes{job="kubelet"} / kubelet_volume_stats_capacity_bytes{job="kubelet"}
+          ) > 0.80
         for: 10m
         labels: { severity: warning, owner: platform }
         annotations:

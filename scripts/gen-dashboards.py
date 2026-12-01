@@ -94,11 +94,13 @@ def gauge(title, expr, th, desc=""):
                         "showThresholdMarkers": True}}
 
 
-def ts(title, tgts, unit, desc="", stack=False, th=None, minv=None, maxv=None, draw_th=False):
+def ts(title, tgts, unit, desc="", stack=False, th=None, minv=None, maxv=None, draw_th=False, softmax=None):
     custom = {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never",
               "spanNulls": True, "stacking": {"mode": "normal" if stack else "none", "group": "A"}}
     if draw_th:
         custom["thresholdsStyle"] = {"mode": "dashed"}
+    if softmax is not None:
+        custom["axisSoftMax"] = softmax  # axis grows past this only if the data does
     d = {"unit": unit, "custom": custom, "color": {"mode": "palette-classic"}}
     if th:
         d["thresholds"] = th
@@ -153,7 +155,7 @@ def ai_service():
         (ts("5xx error ratio (edge)",
             [t(f"(sum(rate(traefik_service_requests_total{{{SVC},code=~\"5..\"}}[5m])) or vector(0))"
                f" / sum(rate(traefik_service_requests_total{{{SVC}}}[5m]))", "5xx ratio")], "percentunit",
-            "Dashed line: the SLO limit (0.5%).", th=thresholds((None, "green"), (0.005, "red")), minv=0, draw_th=True), 24),
+            "Dashed line: the SLO limit (0.5%).", th=thresholds((None, "green"), (0.005, "red")), minv=0, draw_th=True, softmax=0.01), 24),
     ])
     b.row("Latency")
     q = lambda p, src: (f"histogram_quantile({p}, sum by (le) (rate(traefik_service_request_duration_seconds_bucket{{{SVC}}}[5m])))"
@@ -229,11 +231,15 @@ def cluster():
         (ts("Prometheus volume used (10Gi PVC)",
             [t('(prometheus_tsdb_storage_blocks_bytes{namespace="monitoring"} + prometheus_tsdb_wal_storage_size_bytes{namespace="monitoring"})'
                ' / (10 * 1024 * 1024 * 1024)', "prometheus-db")], "percentunit",
-            "local-path volumes don't report kubelet volume stats, so this is computed from Prometheus' own TSDB size.",
+            "local-path volumes are plain directories: kubelet reports the whole node disk for them, not the PVC. "
+            "So the PVC fill level is computed from Prometheus' own TSDB size against the 10Gi request.",
             th=thresholds((None, "green"), (0.8, "red")), minv=0, maxv=1, draw_th=True), 12),
-        (ts("PVC used (volumes that report kubelet stats)",
-            [t("kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes", "{{namespace}}/{{persistentvolumeclaim}}")],
-            "percentunit", "Empty while every PVC is local-path (hostPath): see the panel on the left.",
+        (ts("PVC used (kubelet volume stats)",
+            [t('max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job="kubelet"}'
+               ' / kubelet_volume_stats_capacity_bytes{job="kubelet"})', "{{namespace}}/{{persistentvolumeclaim}}")],
+            "percentunit", "For local-path PVCs this is the node disk they live on (capacity = the whole disk), "
+            "so it tracks Root disk used. Real per-PVC numbers only for CSI volumes. job=kubelet only: k3s' apiserver "
+            "endpoint exposes the same kubelet metrics again.",
             th=thresholds((None, "green"), (0.8, "red")), minv=0, maxv=1, draw_th=True), 12),
     ])
     b.line([
@@ -266,9 +272,9 @@ def slo():
                                         t("ai_service:slo_errors:ratio_rate6h / 0.005", "6h"),
                                         t("ai_service:slo_errors:ratio_rate1d / 0.005", "1d")], "x",
             "Dashed lines: 1x (budget lasts exactly 30 days) and 14.4x (fast-burn page).",
-            th=thresholds((None, "green"), (1, "orange"), (14.4, "red")), minv=0, draw_th=True), 12),
+            th=thresholds((None, "green"), (1, "orange"), (14.4, "red")), minv=0, draw_th=True, softmax=20), 12),
         (ts("Availability error budget remaining", [t("ai_service:slo_availability:error_budget_remaining", "budget left")],
-            "percentunit", th=thresholds((None, "red"), (0, "green")), draw_th=True), 12),
+            "percentunit", th=thresholds((None, "red"), (0, "green")), draw_th=True, maxv=1), 12),
     ])
     b.row("Latency: 95% of requests are served in under 500 ms (30 days)")
     b.line([
@@ -285,9 +291,9 @@ def slo():
                                    t("ai_service:slo_latency_slow:ratio_rate1h / 0.05", "1h"),
                                    t("ai_service:slo_latency_slow:ratio_rate6h / 0.05", "6h"),
                                    t("ai_service:slo_latency_slow:ratio_rate1d / 0.05", "1d")], "x",
-            th=thresholds((None, "green"), (1, "orange"), (14.4, "red")), minv=0, draw_th=True), 12),
+            th=thresholds((None, "green"), (1, "orange"), (14.4, "red")), minv=0, draw_th=True, softmax=20), 12),
         (ts("Latency budget remaining", [t("ai_service:slo_latency:error_budget_remaining", "budget left")],
-            "percentunit", th=thresholds((None, "red"), (0, "green")), draw_th=True), 12),
+            "percentunit", th=thresholds((None, "red"), (0, "green")), draw_th=True, maxv=1), 12),
     ])
     b.row("SLO alerts")
     b.line([

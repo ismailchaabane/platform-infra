@@ -479,3 +479,26 @@ Note the first restart came too early (ArgoCD hadn't applied the new SealedSecre
 wait for the new generation before restarting.
 
 **Lesson.** Use `--from-literal` or `printf '%s'` for secrets, never a file that may end in a newline.
+
+## 20. Every PVC shows twice in Grafana, and local-path "PVC usage" is really the node disk
+
+**Symptom.** The PVC panel listed each volume twice (`monitoring/prometheus-…` and `default/prometheus-…`),
+and volumes I expected to report nothing (local-path) showed ~10% used.
+
+**Debugging.** `kubelet_volume_stats_capacity_bytes` by label:
+- one copy has `job="kubelet"`, `node="k3s-server"`; the other `job="apiserver"`, no node, namespace `default`.
+- capacity = **65 GB** for both a 1 Gi and a 10 Gi PVC: the size of the node's OS disk.
+
+**Cause.**
+1. k3s runs the API server, kubelet, scheduler, etc. in **one process with one metrics registry**, so the
+   apiserver's `/metrics` endpoint also exports kubelet metrics. The `apiserver` ServiceMonitor scrapes them a
+   second time (and Prometheus puts the target's namespace, `default`, on them).
+2. local-path PVCs are plain directories on the node disk. kubelet reports `statfs` of that directory, which is
+   the whole filesystem: there's no per-PVC limit or usage to report.
+
+**Fix.** Filter kubelet-sourced metrics on `job="kubelet"` (panel + `PersistentVolumeUsageHigh`), and keep the
+dedicated `PrometheusVolumeUsageHigh` rule (TSDB size against the 10 Gi request) as the real fill level of
+the Prometheus volume. Descriptions in the dashboard, rule and runbook say what the numbers mean.
+
+**Lesson.** On k3s, check `job` labels before trusting a sum: some metric families are exported twice. And a
+PVC "size" means nothing on local-path: the disk is shared by everything on the node.
