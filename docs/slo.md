@@ -38,7 +38,8 @@ sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kube
   500 ms would be impossible. The bucket list is overridden in
   [`traefik-helmchartconfig.yaml`](../clusters/prod/platform/monitoring/manifests/traefik-helmchartconfig.yaml).
 - Kubelet probes don't go through Traefik, so they don't inflate the numbers. The external uptime check
-  (`/health`) and the k6 traffic generator do, on purpose: they're real HTTP clients.
+  (UptimeRobot, `HEAD /health` every 5 min from Europe) and the k6 traffic generator do, on purpose:
+  they're real HTTP clients.
 - Traffic comes from the [k6 CronJob](../clusters/prod/apps/traffic-generator/k6.yaml) (2 req/s for 2 min every
   5 min) plus real visitors. Without it, a quiet service would have no SLI at all.
 
@@ -91,4 +92,4 @@ Numbers are filled in from the dashboard, never estimated.
 
 | Date | Availability (30d) | Under 500 ms (30d) | Budget left | Note |
 |---|---|---|---|---|
-| 2026-12-01 | _filled in after the first day of data_ | | | Prometheus installed today |
+| 2026-12-01 | 100% | 100% | 100% / 100% | Prometheus installed today; first k6 run 241/241 OK, edge p95 ≈ 24 ms. Fill in again after 30 days. |

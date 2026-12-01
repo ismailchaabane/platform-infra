@@ -502,3 +502,26 @@ the Prometheus volume. Descriptions in the dashboard, rule and runbook say what 
 
 **Lesson.** On k3s, check `job` labels before trusting a sum: some metric families are exported twice. And a
 PVC "size" means nothing on local-path: the disk is shared by everything on the node.
+
+## 21. UptimeRobot says ai-service is down: `405 Method Not Allowed`
+
+**Symptom.** The new UptimeRobot monitor on `https://ai.platform-infra.duckdns.org/health` went red right away
+(`Down | 405`), while the ArgoCD and Grafana monitors were green and `curl` of the same URL returned 200.
+No platform alert fired.
+
+**Debugging.** The incident page showed the request: `HEAD https://ai…/health`. Reproduced with
+`curl -I https://ai.platform-infra.duckdns.org/health` → `405`, `Allow: GET`.
+
+**Cause.** UptimeRobot's HTTP monitor probes with `HEAD`. FastAPI's `@app.get(...)` registers only `GET`
+(unlike some frameworks, it doesn't add `HEAD` automatically), so the app answered 405. ArgoCD and Grafana
+accept `HEAD`, hence green.
+
+**Fix.** ai-service `app/main.py`: `@app.api_route("/health", methods=["GET", "HEAD"])` (same for `/ready`),
+plus a test (`test_health_answers_head`). Shipped through the normal pipeline (CI → image → tag bump → ArgoCD):
+`HEAD /health` → 200, monitor green.
+
+**Why no alert fired.** 405 is a 4xx, not a 5xx, so it doesn't count against the availability SLO.
+That's correct: the service was healthy, it just refused one HTTP method.
+
+**Lesson.** Test health endpoints the way the real checkers call them. An external monitor is worth having for
+exactly this: it tests from the outside, the way a stranger's tool does.

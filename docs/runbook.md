@@ -13,6 +13,11 @@ k() { kubectl "$@"; }
 Links: [Grafana](https://grafana.platform-infra.duckdns.org) · [ArgoCD](https://argocd.platform-infra.duckdns.org) ·
 [SLOs](slo.md) · [Troubleshooting log](troubleshooting.md)
 
+**Where alerts arrive:** email (Alertmanager → Gmail SMTP; config sealed, template in
+`clusters/prod/platform/monitoring/alertmanager.yaml.tmpl`). Independently of the cluster, **UptimeRobot**
+checks `ai…/health`, `argocd…/healthz` and `grafana…/api/health` every 5 minutes and emails too: if UptimeRobot
+says "down" but no Alertmanager email came, the whole cluster (or its network) is probably down.
+
 If the cluster itself is unreachable (no Grafana, no kubectl): the VMs may be deallocated or evicted.
 Run `./scripts/up.sh` from the repo root; it starts the VMs, updates DNS and waits for ArgoCD.
 
@@ -197,7 +202,7 @@ sent to the phone. Several overlap with the alerts above; when both fire, start 
 
 ## Testing the alert pipeline
 
-Send a test alert straight to Alertmanager (it goes to the phone like a real one):
+Send a test alert straight to Alertmanager (it's emailed like a real one; done 2026-12-01, received):
 
 ```bash
 k -n monitoring port-forward svc/kps-kube-prometheus-stack-alertmanager 9093 &
