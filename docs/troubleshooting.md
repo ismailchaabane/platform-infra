@@ -16,6 +16,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 9 | 2026-12-01 | 2 · k3s | Pods can't reach the Kubernetes API (`10.43.0.1:443` timeout) | `advertise-address` = private IP |
 | 10 | 2026-12-01 | 2 · Helm | Sealed Secrets chart repo returns 404 | Chart moved to `bitnami.github.io/sealed-secrets` |
 | 11 | 2026-12-01 | 1 · CI | `tflint` fails: no SSH public key on the runner | Throwaway key generated in the workflow |
+| 12 | 2026-12-01 | 1 · Automation | Tenant blocks app registrations (needed for GitHub → Azure login) | User-assigned managed identity + federated credential |
 
 ---
 
@@ -285,3 +286,30 @@ Invalid value for "path" parameter: no file exists at "/home/runner/.ssh/id_ed25
 
 **Lesson.** CI runs on a clean machine. Anything the config reads from your home directory has to be provided
 (or faked) there.
+
+---
+
+## 12. GitHub Actions can't get an Azure identity: app registrations are blocked
+
+**Goal.** Replace the missing auto-shutdown (#7) with a GitHub Actions cron that deallocates the VMs at 23:00,
+logging in to Azure with OIDC (no stored password).
+
+**Symptom.** The usual way is an Entra ID *app registration* with a federated credential, but the tenant forbids it:
+```bash
+az rest --method get --url https://graph.microsoft.com/v1.0/policies/authorizationPolicy \
+  --query defaultUserRolePermissions.allowedToCreateApps     # -> false
+```
+(Common on student / school tenants.) The account is still **Owner** of the subscription.
+
+**Fix.** A **user-assigned managed identity** is an ordinary Azure resource (subscription Owner is enough), and it
+supports federated credentials too. `terraform/bootstrap/github-actions.tf`:
+- `azurerm_user_assigned_identity` + `azurerm_federated_identity_credential` with subject
+  `repo:<owner>/platform-infra:ref:refs/heads/main`, so only workflows on `main` of this repo can use it;
+- a custom role **VM Power Operator** that can only read, start and deallocate VMs;
+- it's in `bootstrap/`, so it survives `terraform destroy` of prod.
+
+`.github/workflows/vm-power.yml` logs in with `azure/login@v2` (client ID, tenant ID and subscription ID as
+repo secrets, set by `scripts/set-github-secrets.sh`).
+
+**Lesson.** When a tenant policy blocks the standard path, look for an equivalent you already have rights to.
+Least privilege still applies: the identity can't create, delete or change anything.

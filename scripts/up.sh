@@ -43,11 +43,17 @@ cd "$TF_DIR"
 terraform init -input=false -backend-config=backend.hcl >/dev/null
 terraform apply -input=false -auto-approve
 
-# 3. (Step 2) Re-run the cluster playbook, which is idempotent, so it's safe every time.
-if [[ -f "$ROOT/ansible/playbooks/k3s.yml" ]]; then
-  terraform output -raw ansible_inventory > "$ROOT/ansible/inventory.ini"
-  ANSIBLE_CONFIG="$ROOT/ansible/ansible.cfg" \
-    ansible-playbook -i "$ROOT/ansible/inventory.ini" "$ROOT/ansible/playbooks/k3s.yml"
-fi
+# 3. DNS: a rebuilt server has a new public IP. Skipped (with a warning) if no DuckDNS token is set up.
+"$ROOT/scripts/duckdns-update.sh" || echo "WARNING: DuckDNS not updated; HTTPS names may point at an old IP." >&2
+
+# 4. Re-run the cluster playbook, which is idempotent, so it's safe every time.
+terraform output -raw ansible_inventory > "$ROOT/ansible/inventory.ini"
+ANSIBLE_CONFIG="$ROOT/ansible/ansible.cfg" \
+  ansible-playbook -i "$ROOT/ansible/inventory.ini" "$ROOT/ansible/playbooks/k3s.yml"
+
+# 5. Platform components (idempotent helm upgrade --install) and the Let's Encrypt issuers.
+export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/platform.yaml}"
+"$ROOT/scripts/install-platform.sh"
+kubectl apply -f "$ROOT/clusters/prod/platform/cert-manager/cluster-issuers.yaml"
 
 terraform output nodes

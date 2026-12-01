@@ -1,0 +1,71 @@
+name: vm-power
+
+# Deallocates every VM in the prod resource group at 23:00 Madrid time (stops compute billing),
+# and lets you start/stop them by hand: Actions tab → vm-power → Run workflow (works from a phone).
+#
+# Replaces Azure's VM auto-shutdown, which doesn't exist in Spain Central
+# (docs/troubleshooting.md #7). Logs in with OIDC: no password stored (terraform/bootstrap/github-actions.tf).
+
+on:
+  schedule:
+    # GitHub cron is UTC. 23:00 Madrid is 22:00 UTC in winter and 21:00 UTC in summer,
+    # so run at both and let the job keep only the one that is 23:00 in Madrid.
+    - cron: "0 21,22 * * *"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do with the VMs"
+        type: choice
+        options: [deallocate, start, status]
+        default: deallocate
+
+permissions:
+  id-token: write # OIDC token for azure/login
+  contents: read
+
+concurrency:
+  group: vm-power
+  cancel-in-progress: false
+
+env:
+  RESOURCE_GROUP: rg-platform-prod
+
+jobs:
+  power:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Decide
+        id: decide
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            hour=$(TZ=Europe/Madrid date +%H)
+            if [ "$hour" != "23" ]; then
+              echo "It's ${hour}:00 in Madrid, not 23:00 (other DST half of the cron). Nothing to do."
+              echo "action=skip" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            echo "action=deallocate" >> "$GITHUB_OUTPUT"
+          else
+            echo "action=${{ inputs.action }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Azure login (OIDC)
+        if: steps.decide.outputs.action != 'skip'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: ${{ steps.decide.outputs.action }}
+        if: steps.decide.outputs.action != 'skip'
+        env:
+          ACTION: ${{ steps.decide.outputs.action }}
+        run: |
+          ids=$(az vm list -g "$RESOURCE_GROUP" --query "[].id" -o tsv)
+          if [ -z "$ids" ]; then echo "No VMs in $RESOURCE_GROUP."; exit 0; fi
+          case "$ACTION" in
+            deallocate) az vm deallocate --ids $ids -o none ;;
+            start)      az vm start      --ids $ids -o none ;;
+            status)     ;;
+          esac
+          az vm list -g "$RESOURCE_GROUP" -d --query "[].{VM:name, State:powerState}" -o table

@@ -40,3 +40,8 @@ variable "tags" {
     env     = "prod"
   }
 }
+
+variable "github_repo" {
+  description = "owner/repo allowed to use the VM power identity (OIDC), e.g. \"octocat/platform-infra\"."
+  type        = string
+}
