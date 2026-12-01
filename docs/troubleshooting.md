@@ -15,6 +15,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 8 | 2026-12-01 | 1 · Git | Real email inside a public `.example` file | Replaced with a placeholder before the first commit |
 | 9 | 2026-12-01 | 2 · k3s | Pods can't reach the Kubernetes API (`10.43.0.1:443` timeout) | `advertise-address` = private IP |
 | 10 | 2026-12-01 | 2 · Helm | Sealed Secrets chart repo returns 404 | Chart moved to `bitnami.github.io/sealed-secrets` |
+| 11 | 2026-12-01 | 1 · CI | `tflint` fails: no SSH public key on the runner | Throwaway key generated in the workflow |
 
 ---
 
@@ -260,3 +261,27 @@ helm repo add sealed-secrets https://bitnami.github.io/sealed-secrets
 The chart is pinned (`2.22.0`, app `v0.41.2`) in `scripts/install-platform.sh`.
 
 **Lesson.** When a well-known URL breaks, check the project's own current README or releases instead of old blog posts.
+
+---
+
+## 11. CI: `tflint` fails because the runner has no SSH key
+
+**Symptom.** First GitHub Actions run: `fmt` and `validate` passed, `tflint` failed on `envs/prod`:
+```
+Error: Invalid function argument
+  on main.tf line 31, in module "nodes":
+  31:   ssh_public_key     = file(pathexpand(var.ssh_public_key_path))
+Invalid value for "path" parameter: no file exists at "/home/runner/.ssh/id_ed25519.pub"
+```
+
+**Cause.** Unlike `terraform validate`, tflint evaluates expressions such as `file()`. The CI runner has no
+`~/.ssh/id_ed25519.pub`, and it must never get the real one.
+
+**Fix.** A workflow step creates a throwaway key just before tflint (it's never used for anything):
+```yaml
+- name: dummy SSH key for tflint
+  run: ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+```
+
+**Lesson.** CI runs on a clean machine. Anything the config reads from your home directory has to be provided
+(or faked) there.
