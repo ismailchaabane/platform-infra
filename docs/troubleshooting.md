@@ -21,6 +21,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 14 | 2026-12-01 | 1 · Automation | `AuthorizationFailed` on `networkInterfaces/read` in the workflow | Two read-only permissions added to the custom role |
 | 15 | 2026-12-01 | 3 · ai-service | pytest: `ModuleNotFoundError: No module named 'app'` | `pythonpath = ["."]` in pytest config |
 | 16 | 2026-12-01 | 3 · GitOps | Two installers for the same components (Helm script + ArgoCD) | ArgoCD adopted them; script and Helm records removed |
+| 17 | 2026-12-01 | 3 · GitOps | Requests failed (`502`, timeouts) during rollouts | `preStop` sleep 5 s; 0 failed in the next two rollouts |
 
 ---
 
@@ -409,3 +410,36 @@ and running the script again would undo whatever ArgoCD had applied from git.
 
 **Lesson.** One source of truth per object. Once GitOps owns something, no script or `helm`/`kubectl` command should
 change it.
+
+---
+
+## 17. Requests failed during rollouts (`502` and timeouts)
+
+**Symptom.** While measuring the rollback by `git revert`, a request every second to `https://ai.<domain>/`:
+`93 OK, 1 failed`. After a first attempt at a fix, the roll forward was worse: `35 OK, 3 failed (000 000 502)`
+(`000` = no answer within the curl timeout).
+
+**Debugging.**
+1. A controlled test, deleting one pod while requesting every 0.2 s (git unchanged), gave **0 failures in ~200 requests**.
+2. The difference: during the measured rollout, the pods being **shut down were the old ones, created before the
+   fix**, so they still stopped abruptly. A pod-spec fix only protects pods that already carry it.
+
+**Cause.** When a pod is deleted, the kubelet stops it while the endpoints controller and Traefik are still removing
+it from routing, concurrently. For a moment Traefik still sends requests to a pod whose port is closing:
+`502` (connection refused) or a hang.
+
+**Fix.** `charts/ai-service/templates/deployment.yaml`: the pod keeps serving for 5 s after it's marked for deletion:
+```yaml
+terminationGracePeriodSeconds: 30
+containers:
+  - lifecycle:
+      preStop:
+        sleep:
+          seconds: 5      # native sleep action, no shell needed in the image
+```
+Together with `maxUnavailable: 0` and readiness probes, the next two GitOps rollouts measured
+**99 OK / 0 failed** (rollback) and **159 OK / 0 failed** (roll forward), with a request every 0.2 s.
+
+**Lesson.** "Rolling update" isn't automatically zero-downtime: measure it under traffic. And when testing a
+shutdown fix, remember the first rollout after it still stops pods that don't have it.
+Screenshot: `step3-09-rollback-zero-downtime.png`.
