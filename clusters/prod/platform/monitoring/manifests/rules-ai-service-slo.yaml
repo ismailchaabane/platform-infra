@@ -1,0 +1,203 @@
+# SLOs for ai-service (definitions and reasoning: docs/slo.md).
+# SLI source = Traefik (the edge), so requests that fail because no pod answers (502/504) count too.
+#   Availability: 99.5% of requests are not 5xx, over 30 days   -> error budget 0.5%
+#   Latency:      95% of requests are served in < 500 ms, 30 days -> "slow" budget 5%
+# Alerts are multi-window, multi-burn-rate (Google SRE workbook, ch. 5): page when the budget burns
+# 14.4x (2% of the 30-day budget in 1 h) or 6x (5% in 6 h); ticket at 3x (10% in 1 d) or 1x (3 d).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ai-service-slo
+  namespace: monitoring
+spec:
+  groups:
+    - name: ai-service-slo.sli
+      interval: 30s
+      rules:
+      - record: ai_service:slo_errors:ratio_rate5m
+        expr: |
+          (sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes",code=~"5.."}[5m])) or vector(0))
+          /
+          sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes"}[5m]))
+      - record: ai_service:slo_latency_slow:ratio_rate5m
+        expr: |
+          1 - (
+            sum(rate(traefik_service_request_duration_seconds_bucket{service="ai-service-ai-service-http@kubernetes",le="0.5"}[5m]))
+            /
+            sum(rate(traefik_service_request_duration_seconds_count{service="ai-service-ai-service-http@kubernetes"}[5m]))
+          )
+      - record: ai_service:slo_errors:ratio_rate30m
+        expr: |
+          (sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes",code=~"5.."}[30m])) or vector(0))
+          /
+          sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes"}[30m]))
+      - record: ai_service:slo_latency_slow:ratio_rate30m
+        expr: |
+          1 - (
+            sum(rate(traefik_service_request_duration_seconds_bucket{service="ai-service-ai-service-http@kubernetes",le="0.5"}[30m]))
+            /
+            sum(rate(traefik_service_request_duration_seconds_count{service="ai-service-ai-service-http@kubernetes"}[30m]))
+          )
+      - record: ai_service:slo_errors:ratio_rate1h
+        expr: |
+          (sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes",code=~"5.."}[1h])) or vector(0))
+          /
+          sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes"}[1h]))
+      - record: ai_service:slo_latency_slow:ratio_rate1h
+        expr: |
+          1 - (
+            sum(rate(traefik_service_request_duration_seconds_bucket{service="ai-service-ai-service-http@kubernetes",le="0.5"}[1h]))
+            /
+            sum(rate(traefik_service_request_duration_seconds_count{service="ai-service-ai-service-http@kubernetes"}[1h]))
+          )
+      - record: ai_service:slo_errors:ratio_rate2h
+        expr: |
+          (sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes",code=~"5.."}[2h])) or vector(0))
+          /
+          sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes"}[2h]))
+      - record: ai_service:slo_latency_slow:ratio_rate2h
+        expr: |
+          1 - (
+            sum(rate(traefik_service_request_duration_seconds_bucket{service="ai-service-ai-service-http@kubernetes",le="0.5"}[2h]))
+            /
+            sum(rate(traefik_service_request_duration_seconds_count{service="ai-service-ai-service-http@kubernetes"}[2h]))
+          )
+      - record: ai_service:slo_errors:ratio_rate6h
+        expr: |
+          (sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes",code=~"5.."}[6h])) or vector(0))
+          /
+          sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes"}[6h]))
+      - record: ai_service:slo_latency_slow:ratio_rate6h
+        expr: |
+          1 - (
+            sum(rate(traefik_service_request_duration_seconds_bucket{service="ai-service-ai-service-http@kubernetes",le="0.5"}[6h]))
+            /
+            sum(rate(traefik_service_request_duration_seconds_count{service="ai-service-ai-service-http@kubernetes"}[6h]))
+          )
+      - record: ai_service:slo_errors:ratio_rate1d
+        expr: |
+          (sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes",code=~"5.."}[1d])) or vector(0))
+          /
+          sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes"}[1d]))
+      - record: ai_service:slo_latency_slow:ratio_rate1d
+        expr: |
+          1 - (
+            sum(rate(traefik_service_request_duration_seconds_bucket{service="ai-service-ai-service-http@kubernetes",le="0.5"}[1d]))
+            /
+            sum(rate(traefik_service_request_duration_seconds_count{service="ai-service-ai-service-http@kubernetes"}[1d]))
+          )
+      - record: ai_service:slo_errors:ratio_rate3d
+        expr: |
+          (sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes",code=~"5.."}[3d])) or vector(0))
+          /
+          sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes"}[3d]))
+      - record: ai_service:slo_latency_slow:ratio_rate3d
+        expr: |
+          1 - (
+            sum(rate(traefik_service_request_duration_seconds_bucket{service="ai-service-ai-service-http@kubernetes",le="0.5"}[3d]))
+            /
+            sum(rate(traefik_service_request_duration_seconds_count{service="ai-service-ai-service-http@kubernetes"}[3d]))
+          )
+    - name: ai-service-slo.sli-30d
+      interval: 5m # a 30-day range is expensive; the budget doesn't need fresher than 5 minutes
+      rules:
+      - record: ai_service:slo_errors:ratio_rate30d
+        expr: |
+          (sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes",code=~"5.."}[30d])) or vector(0))
+          /
+          sum(rate(traefik_service_requests_total{service="ai-service-ai-service-http@kubernetes"}[30d]))
+      - record: ai_service:slo_latency_slow:ratio_rate30d
+        expr: |
+          1 - (
+            sum(rate(traefik_service_request_duration_seconds_bucket{service="ai-service-ai-service-http@kubernetes",le="0.5"}[30d]))
+            /
+            sum(rate(traefik_service_request_duration_seconds_count{service="ai-service-ai-service-http@kubernetes"}[30d]))
+          )
+      - record: ai_service:slo_availability:ratio_rate30d
+        expr: 1 - ai_service:slo_errors:ratio_rate30d
+      - record: ai_service:slo_availability:error_budget_remaining
+        expr: 1 - (ai_service:slo_errors:ratio_rate30d / 0.005)
+      - record: ai_service:slo_latency:error_budget_remaining
+        expr: 1 - (ai_service:slo_latency_slow:ratio_rate30d / 0.05)
+    - name: ai-service-slo.alerts
+      rules:
+      - alert: AIServiceErrorBudgetBurnFast
+        expr: |
+          (
+            ai_service:slo_errors:ratio_rate1h > (14.4 * 0.005)
+            and
+            ai_service:slo_errors:ratio_rate5m > (14.4 * 0.005)
+          )
+          or
+          (
+            ai_service:slo_errors:ratio_rate6h > (6 * 0.005)
+            and
+            ai_service:slo_errors:ratio_rate30m > (6 * 0.005)
+          )
+        for: 2m
+        labels: { severity: critical, owner: platform }
+        annotations:
+          summary: ai-service is burning its availability error budget fast
+          description: '{{ $value | humanizePercentage }} of requests are 5xx (budget 0.5%). At this rate the 30-day budget is gone in about 2 days or less.'
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aiserviceerrorbudgetburnfast
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-service-slo
+      - alert: AIServiceErrorBudgetBurnSlow
+        expr: |
+          (
+            ai_service:slo_errors:ratio_rate1d > (3 * 0.005)
+            and
+            ai_service:slo_errors:ratio_rate2h > (3 * 0.005)
+          )
+          or
+          (
+            ai_service:slo_errors:ratio_rate3d > (1 * 0.005)
+            and
+            ai_service:slo_errors:ratio_rate6h > (1 * 0.005)
+          )
+        for: 15m
+        labels: { severity: warning, owner: platform }
+        annotations:
+          summary: ai-service is slowly burning its availability error budget
+          description: '{{ $value | humanizePercentage }} of requests are 5xx (budget 0.5%), sustained for hours.'
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aiserviceerrorbudgetburnslow
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-service-slo
+      - alert: AIServiceLatencyBudgetBurnFast
+        expr: |
+          (
+            ai_service:slo_latency_slow:ratio_rate1h > (14.4 * 0.05)
+            and
+            ai_service:slo_latency_slow:ratio_rate5m > (14.4 * 0.05)
+          )
+          or
+          (
+            ai_service:slo_latency_slow:ratio_rate6h > (6 * 0.05)
+            and
+            ai_service:slo_latency_slow:ratio_rate30m > (6 * 0.05)
+          )
+        for: 2m
+        labels: { severity: critical, owner: platform }
+        annotations:
+          summary: ai-service is too slow (latency budget burning fast)
+          description: '{{ $value | humanizePercentage }} of requests take more than 500 ms (budget 5%).'
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aiservicelatencybudgetburnfast
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-service-slo
+      - alert: AIServiceLatencyBudgetBurnSlow
+        expr: |
+          (
+            ai_service:slo_latency_slow:ratio_rate1d > (3 * 0.05)
+            and
+            ai_service:slo_latency_slow:ratio_rate2h > (3 * 0.05)
+          )
+          or
+          (
+            ai_service:slo_latency_slow:ratio_rate3d > (1 * 0.05)
+            and
+            ai_service:slo_latency_slow:ratio_rate6h > (1 * 0.05)
+          )
+        for: 15m
+        labels: { severity: warning, owner: platform }
+        annotations:
+          summary: ai-service is slowly burning its latency budget
+          description: '{{ $value | humanizePercentage }} of requests take more than 500 ms (budget 5%), sustained for hours.'
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aiservicelatencybudgetburnslow
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-service-slo

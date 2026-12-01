@@ -1,0 +1,19 @@
+# k6 CronJob that keeps realistic traffic on ai-service (step 4). Delete this file to stop it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traffic-generator
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ismailchaabane/platform-infra.git
+    targetRevision: main
+    path: clusters/prod/apps/traffic-generator
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: traffic-generator
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
