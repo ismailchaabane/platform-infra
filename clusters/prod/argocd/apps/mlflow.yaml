@@ -1,0 +1,21 @@
+# MLflow tracking server + model registry + its Postgres (step 5). Manifests: clusters/prod/platform/mlflow.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mlflow
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ismailchaabane/platform-infra.git
+    targetRevision: main
+    path: clusters/prod/platform/mlflow
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: mlflow
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

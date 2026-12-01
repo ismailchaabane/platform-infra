@@ -1,0 +1,35 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: mlflow
+  namespace: mlflow
+spec:
+  groups:
+    - name: mlflow
+      rules:
+        - alert: MLflowDown
+          expr: kube_deployment_status_replicas_available{namespace="mlflow", deployment="mlflow"} == 0
+          for: 10m
+          labels: { severity: warning, owner: platform }
+          annotations:
+            summary: MLflow tracking server has no available replica
+            description: Training runs and model promotion fail. ai-service keeps serving the model it already loaded.
+            runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#mlflowdown
+        - alert: MLflowPostgresDown
+          expr: kube_statefulset_status_replicas_ready{namespace="mlflow", statefulset="mlflow-postgres"} == 0
+          for: 5m
+          labels: { severity: warning, owner: platform }
+          annotations:
+            summary: MLflow's Postgres has no ready replica
+            runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#mlflowdown
+        - alert: MLflowBackupMissing
+          # No successful backup in 26 h (daily schedule + slack). Also fires if it never succeeded.
+          expr: |
+            (time() - kube_cronjob_status_last_successful_time{namespace="mlflow", cronjob="mlflow-postgres-backup"}) > 26 * 3600
+            or (absent(kube_cronjob_status_last_successful_time{namespace="mlflow", cronjob="mlflow-postgres-backup"})
+                and on() (time() - kube_cronjob_created{namespace="mlflow", cronjob="mlflow-postgres-backup"}) > 26 * 3600)
+          for: 15m
+          labels: { severity: warning, owner: platform }
+          annotations:
+            summary: MLflow Postgres backup has not succeeded for more than 26 hours
+            runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#mlflowbackupmissing

@@ -1,0 +1,124 @@
+# MLflow tracking server + model registry.
+# Metadata -> Postgres, artifacts (models, plots) -> Azure Blob "mlflow-artifacts", proxied by the
+# server (--serve-artifacts), so clients never hold storage credentials.
+# Auth: MLflow basic-auth app. default_permission = NO_PERMISSIONS; identities: admin (people),
+# trainer (writes runs/models), ai-service (reads the registered model). See docs/mlflow.md.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  namespace: mlflow
+  labels: { app: mlflow }
+spec:
+  selector: { app: mlflow }
+  ports:
+    - { name: http, port: 5000, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  namespace: mlflow
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: { app: mlflow }
+  template:
+    metadata:
+      labels: { app: mlflow }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # Schema migrations for the tracking DB (idempotent). The auth DB migrates itself on start.
+        - name: db-upgrade
+          image: ghcr.io/ismailchaabane/mlflow:3.18.0-f6c775b18848
+          command: ["sh", "-c", 'exec mlflow db upgrade "$MLFLOW_BACKEND_STORE_URI"']
+          envFrom:
+            - secretRef: { name: mlflow-server }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          securityContext: &sc
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: mlflow
+          image: ghcr.io/ismailchaabane/mlflow:3.18.0-f6c775b18848
+          args:
+            - server
+            - --host=0.0.0.0
+            - --port=5000
+            - --workers=2
+            - --app-name=basic-auth
+            - --serve-artifacts
+            - --artifacts-destination=wasbs://mlflow-artifacts@stplatformeud7n1.blob.core.windows.net/
+            # Host header allow-list (DNS-rebinding protection): the public name, the in-cluster
+            # Service names, and pod IPs (kubelet probes).
+            - --allowed-hosts=mlflow.platform-infra.duckdns.org,mlflow.mlflow.svc.cluster.local:5000,mlflow.mlflow.svc:5000,mlflow.mlflow:5000,10.42.*
+            - --cors-allowed-origins=https://mlflow.platform-infra.duckdns.org
+          ports:
+            - { name: http, containerPort: 5000 }
+          env:
+            - { name: MLFLOW_AUTH_CONFIG_PATH, value: /etc/mlflow/basic_auth.ini }
+            - name: MLFLOW_BACKEND_STORE_URI
+              valueFrom: { secretKeyRef: { name: mlflow-server, key: MLFLOW_BACKEND_STORE_URI } }
+            - name: MLFLOW_AUTH_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: mlflow-server, key: MLFLOW_AUTH_ADMIN_PASSWORD } }
+            - name: MLFLOW_FLASK_SERVER_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: mlflow-server, key: MLFLOW_FLASK_SERVER_SECRET_KEY } }
+            - name: AZURE_STORAGE_CONNECTION_STRING
+              valueFrom: { secretKeyRef: { name: mlflow-blob-sas, key: AZURE_STORAGE_CONNECTION_STRING } }
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 1536Mi }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 36 # up to 3 min (first start creates the auth tables)
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext: *sc
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: auth-config, mountPath: /etc/mlflow, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 2Gi } } # artifact up/downloads are staged here
+        - name: auth-config
+          secret:
+            secretName: mlflow-server
+            items: [{ key: basic_auth.ini, path: basic_auth.ini }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlflow
+  namespace: mlflow
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [mlflow.platform-infra.duckdns.org]
+      secretName: mlflow-tls
+  rules:
+    - host: mlflow.platform-infra.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: mlflow, port: { name: http } }

@@ -1,0 +1,46 @@
+# Default deny ingress in the namespace, then open only what is needed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: mlflow
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Postgres: only the MLflow server and the backup job, and Postgres itself makes no outbound connections.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow-postgres
+  namespace: mlflow
+spec:
+  podSelector:
+    matchLabels: { app: mlflow-postgres }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: mlflow } }
+        - podSelector: { matchLabels: { app: mlflow-postgres-backup } }
+      ports:
+        - { port: 5432, protocol: TCP }
+  egress: []
+---
+# MLflow server: Traefik (the UI/API from outside, behind basic auth), training jobs and ai-service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow
+  namespace: mlflow
+spec:
+  podSelector:
+    matchLabels: { app: mlflow }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ml-training } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ai-service } }
+      ports:
+        - { port: 5000, protocol: TCP }

@@ -1,0 +1,89 @@
+# Postgres for MLflow: tracking DB "mlflow" + auth DB "mlflow_auth".
+# Single replica on k3s-server (the regular VM: local-path data must not live on the Spot node).
+# Backups: postgres-backup.yaml (daily pg_dump to Azure Blob). Restore: scripts/mlflow-restore-test.sh.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mlflow-postgres-init
+  namespace: mlflow
+data:
+  10-auth-db.sql: |
+    CREATE DATABASE mlflow_auth OWNER mlflow;
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow-postgres
+  namespace: mlflow
+  labels: { app: mlflow-postgres }
+spec:
+  selector: { app: mlflow-postgres }
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mlflow-postgres
+  namespace: mlflow
+spec:
+  serviceName: mlflow-postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: mlflow-postgres }
+  template:
+    metadata:
+      labels: { app: mlflow-postgres }
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: k3s-server
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # "postgres" in the alpine image
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: postgres:18.7-alpine
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          env:
+            - { name: POSTGRES_USER, value: mlflow }
+            - { name: POSTGRES_DB, value: mlflow }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: mlflow-postgres, key: POSTGRES_PASSWORD } }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "mlflow", "-d", "mlflow", "-h", "127.0.0.1"] }
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "mlflow", "-d", "mlflow", "-h", "127.0.0.1"] }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 6
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql } # PG 18 image: PGDATA=/var/lib/postgresql/18/docker
+            - { name: run, mountPath: /var/run/postgresql }
+            - { name: tmp, mountPath: /tmp }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+      volumes:
+        - { name: run, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
+        - { name: init, configMap: { name: mlflow-postgres-init } }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources:
+          requests: { storage: 5Gi }

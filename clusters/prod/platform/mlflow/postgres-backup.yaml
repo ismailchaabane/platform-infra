@@ -1,0 +1,81 @@
+# Daily logical backup: pg_dump (custom format) of both DBs -> Azure Blob db-backups/mlflow/<UTC time>/.
+# The SAS token can only create/write blobs: this pod cannot read, list or delete existing backups.
+# Blob soft delete (7 days, Terraform) also covers overwrites. Restore drill: scripts/mlflow-restore-test.sh.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mlflow-postgres-backup
+  namespace: mlflow
+spec:
+  schedule: "30 2 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600 # VMs may be deallocated at 02:30; run when they're back (within 1 h)
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 604800
+      template:
+        metadata:
+          labels: { app: mlflow-postgres-backup }
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - name: dump
+              image: postgres:18.7-alpine
+              command:
+                - sh
+                - -ec
+                - |
+                  for db in mlflow mlflow_auth; do
+                    pg_dump -h mlflow-postgres -U mlflow -d "$db" -Fc -Z 6 -f "/backup/$db.dump"
+                    pg_restore --list "/backup/$db.dump" > /dev/null   # fails if the dump is unreadable
+                  done
+                  ls -l /backup
+              env:
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: mlflow-postgres, key: POSTGRES_PASSWORD } }
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext: &sc
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: backup, mountPath: /backup }
+          containers:
+            - name: upload
+              image: curlimages/curl:8.17.0
+              command:
+                - sh
+                - -ec
+                - |
+                  base="${BACKUP_CONTAINER_URL%%\?*}"; sas="${BACKUP_CONTAINER_URL#*\?}"
+                  stamp="$(date -u +%Y-%m-%dT%H%MZ)"
+                  for f in /backup/*.dump; do
+                    name="mlflow/${stamp}/$(basename "$f")"
+                    curl -fsS --retry 3 -X PUT -T "$f" -H "x-ms-blob-type: BlockBlob" -H "x-ms-version: 2023-11-03" \
+                      "${base}/${name}?${sas}" -o /dev/null
+                    echo "uploaded ${name} ($(wc -c < "$f") bytes)"
+                  done
+              env:
+                - name: BACKUP_CONTAINER_URL
+                  valueFrom: { secretKeyRef: { name: mlflow-blob-sas, key: BACKUP_CONTAINER_URL } }
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 128Mi }
+              securityContext: *sc
+              volumeMounts:
+                - { name: backup, mountPath: /backup, readOnly: true }
+          volumes:
+            - { name: backup, emptyDir: { sizeLimit: 2Gi } }
