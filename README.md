@@ -3,8 +3,9 @@
 Infrastructure and cluster configuration for a production-style platform on Azure that runs an ML model
 (trained, versioned in MLflow, served, monitored against SLOs, and broken on purpose to measure recovery).
 
-**Status:** steps 1–2 done (Terraform infrastructure, hardened k3s cluster with HTTPS). GitOps, observability
-and the model come next.
+**Status:** steps 1–3 done: Terraform infrastructure, hardened k3s cluster with HTTPS, GitOps with ArgoCD
+(the [ai-service](https://github.com/ismailchaabane/ai-service) placeholder deploys from a git push).
+Observability and the model come next.
 
 ## Architecture (so far)
 
@@ -14,6 +15,8 @@ and the model come next.
 | Nodes | `k3s-server`: regular price (control plane, never evicted) · `k3s-agent`: **Spot** (cheap; evictions are used as chaos experiments) |
 | OS (Ansible) | Ubuntu 24.04, unattended-upgrades, SSH keys only, fail2ban, UFW |
 | Cluster | k3s, Traefik ingress, cert-manager (Let's Encrypt), Sealed Secrets |
+| GitOps | ArgoCD (manages itself) with app-of-apps; automated sync, prune, self-heal |
+| Apps | `ai-service` (Helm chart in `charts/`), image tag bumped here by its CI |
 
 ## Layout
 
@@ -23,8 +26,12 @@ terraform/
   modules/          network, vm, storage
   envs/prod/        the environment
 ansible/            node hardening + k3s install (idempotent)
-clusters/prod/      what runs in the cluster (ArgoCD will sync this)
-scripts/            up.sh (bring everything back), install-platform.sh
+charts/             Helm charts for our own apps (ai-service)
+clusters/prod/      what runs in the cluster, synced by ArgoCD
+  argocd/           ArgoCD values, root app, apps/ (one Application per component)
+  platform/         values for cert-manager, sealed-secrets; ClusterIssuers
+  apps/             per-app prod values (ai-service image tag lives here)
+scripts/            up.sh (bring everything back), bootstrap-argocd.sh, vm-power helpers
 docs/               troubleshooting.md: every problem hit and how it was fixed
 ```
 
@@ -45,12 +52,14 @@ terraform apply
 terraform output -raw ansible_inventory > ../../../ansible/inventory.ini
 cd ../../../ansible && ansible-playbook playbooks/k3s.yml
 
-# 4. Platform components
-cd .. && KUBECONFIG=~/.kube/platform.yaml ./scripts/install-platform.sh
-kubectl apply -f clusters/prod/platform/cert-manager/cluster-issuers.yaml
+# 4. GitOps: ArgoCD + root app; ArgoCD installs everything else from git
+cd .. && KUBECONFIG=~/.kube/platform.yaml ./scripts/bootstrap-argocd.sh
 ```
 
-Stop paying for compute when not working: `./scripts/up.sh --down`. Bring it back: `./scripts/up.sh`.
+Or all of it in one command: `./scripts/up.sh`.
+
+Stop paying for compute when not working: `./scripts/up.sh --down` (or GitHub → Actions → vm-power).
+They are also deallocated automatically every night at 23:00 (Madrid).
 
 ## Problems solved
 

@@ -51,9 +51,8 @@ terraform output -raw ansible_inventory > "$ROOT/ansible/inventory.ini"
 ANSIBLE_CONFIG="$ROOT/ansible/ansible.cfg" \
   ansible-playbook -i "$ROOT/ansible/inventory.ini" "$ROOT/ansible/playbooks/k3s.yml"
 
-# 5. Platform components (idempotent helm upgrade --install) and the Let's Encrypt issuers.
+# 5. GitOps: install ArgoCD (if missing) and the root app; ArgoCD deploys everything else from git.
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/platform.yaml}"
-"$ROOT/scripts/install-platform.sh"
-kubectl apply -f "$ROOT/clusters/prod/platform/cert-manager/cluster-issuers.yaml"
+"$ROOT/scripts/bootstrap-argocd.sh"
 
 terraform output nodes

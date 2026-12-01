@@ -19,6 +19,8 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 12 | 2026-12-01 | 1 · Automation | Tenant blocks app registrations (needed for GitHub → Azure login) | User-assigned managed identity + federated credential |
 | 13 | 2026-12-01 | 1 · Automation | `AADSTS700213`: no matching federated identity (GitHub sends IDs in the subject) | Subject set to the `owner@id/repo@id` form |
 | 14 | 2026-12-01 | 1 · Automation | `AuthorizationFailed` on `networkInterfaces/read` in the workflow | Two read-only permissions added to the custom role |
+| 15 | 2026-12-01 | 3 · ai-service | pytest: `ModuleNotFoundError: No module named 'app'` | `pythonpath = ["."]` in pytest config |
+| 16 | 2026-12-01 | 3 · GitOps | Two installers for the same components (Helm script + ArgoCD) | ArgoCD adopted them; script and Helm records removed |
 
 ---
 
@@ -367,3 +369,43 @@ The next run succeeded and listed both VMs.
 
 **Lesson.** With least-privilege roles, expect one or two missing permissions on the first run. The error names
 exactly the action to add; add only that.
+
+---
+
+## 15. pytest: `ModuleNotFoundError: No module named 'app'`
+
+**Symptom.** `uv run pytest` in `ai-service` stopped at collection:
+```
+ImportError while importing test module '.../tests/test_api.py'.
+E   ModuleNotFoundError: No module named 'app'
+```
+
+**Cause.** The project isn't installed as a package (`uv sync --no-install-project` style layout), and pytest
+doesn't add the project root to `sys.path` by itself.
+
+**Fix.** In `pyproject.toml`:
+```toml
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+```
+
+---
+
+## 16. Two installers for the same components (Helm script + ArgoCD)
+
+**Symptom.** cert-manager and Sealed Secrets were first installed by `scripts/install-platform.sh`
+(`helm upgrade --install`), then ArgoCD Applications were added for them. Two tools now claimed the same objects,
+and running the script again would undo whatever ArgoCD had applied from git.
+
+**Fix.**
+1. The ArgoCD Applications use the same chart, version, release name and values, so ArgoCD **adopted** the
+   running objects without recreating anything (all apps went `Synced` / `Healthy`, no pod restarts).
+2. Deleted Helm's release records (`sh.helm.release.v1.*` secrets), which only hold Helm's bookkeeping, not the workloads:
+   ```bash
+   kubectl -n cert-manager delete secret -l owner=helm,name=cert-manager
+   ```
+3. Removed `install-platform.sh`; `up.sh` now calls `scripts/bootstrap-argocd.sh` (ArgoCD + root app only).
+
+**Lesson.** One source of truth per object. Once GitOps owns something, no script or `helm`/`kubectl` command should
+change it.

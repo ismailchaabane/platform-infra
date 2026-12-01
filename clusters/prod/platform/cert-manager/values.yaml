@@ -1,4 +1,4 @@
-# jetstack/cert-manager, version pinned in scripts/install-platform.sh
+# jetstack/cert-manager values. Chart + version: clusters/prod/argocd/apps/cert-manager.yaml
 crds:
   enabled: true
   keep: true # deleting the release must never delete every Certificate in the cluster

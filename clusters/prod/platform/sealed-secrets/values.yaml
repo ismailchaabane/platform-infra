@@ -1,4 +1,4 @@
-# sealed-secrets/sealed-secrets, version pinned in scripts/install-platform.sh
+# sealed-secrets values. Chart + version: clusters/prod/argocd/apps/sealed-secrets.yaml
 # The name kubeseal looks for by default, so `kubeseal` works without extra flags.
 fullnameOverride: sealed-secrets-controller
 
