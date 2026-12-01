@@ -2,7 +2,8 @@
 # Bring the platform back to its declared state.
 # Use it after a Spot eviction, after auto-shutdown, or any time something drifted.
 #
-#   ./scripts/up.sh          start stopped/evicted VMs, then terraform apply
+#   ./scripts/up.sh          start VMs, fix firewall for a new home IP, terraform apply,
+#                            Ansible, ArgoCD; waits until every app is Synced/Healthy
 #   ./scripts/up.sh --down   deallocate all VMs (stop paying for compute)
 set -euo pipefail
 
@@ -38,21 +39,39 @@ if [[ -n "$ids" ]]; then
   done
 fi
 
-# 2. Recreate anything missing and fix anything that drifted.
+# 2. Your home IP may have changed since last time; SSH (22) and the k8s API (6443) only accept
+#    admin_cidrs. If the current IP isn't there, replace the list with it (old file kept as .bak).
 cd "$TF_DIR"
+my_ip=$(curl -fsS --max-time 10 https://ifconfig.me || true)
+if [[ "$my_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && ! grep -q "\"$my_ip/32\"" terraform.tfvars; then
+  echo "Your public IP changed: allowing only the new one for SSH and kubectl."
+  cp terraform.tfvars terraform.tfvars.bak
+  sed -i -E "s|^admin_cidrs *=.*|admin_cidrs = [\"$my_ip/32\"]|" terraform.tfvars
+fi
+
+# 3. Recreate anything missing and fix anything that drifted.
 terraform init -input=false -backend-config=backend.hcl >/dev/null
 terraform apply -input=false -auto-approve
 
-# 3. DNS: a rebuilt server has a new public IP. Skipped (with a warning) if no DuckDNS token is set up.
+# 4. DNS: a rebuilt server has a new public IP. Skipped (with a warning) if no DuckDNS token is set up.
 "$ROOT/scripts/duckdns-update.sh" || echo "WARNING: DuckDNS not updated; HTTPS names may point at an old IP." >&2
 
-# 4. Re-run the cluster playbook, which is idempotent, so it's safe every time.
+# 5. Re-run the cluster playbook, which is idempotent, so it's safe every time.
 terraform output -raw ansible_inventory > "$ROOT/ansible/inventory.ini"
 ANSIBLE_CONFIG="$ROOT/ansible/ansible.cfg" \
   ansible-playbook -i "$ROOT/ansible/inventory.ini" "$ROOT/ansible/playbooks/k3s.yml"
 
-# 5. GitOps: install ArgoCD (if missing) and the root app; ArgoCD deploys everything else from git.
+# 6. GitOps: install ArgoCD (if missing) and the root app; ArgoCD deploys everything else from git.
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/platform.yaml}"
 "$ROOT/scripts/bootstrap-argocd.sh"
 
-terraform output nodes
+# 7. Wait until ArgoCD reports every app Synced + Healthy, then show the state.
+echo "Waiting for ArgoCD apps to be Synced/Healthy..."
+for _ in $(seq 1 60); do
+  not_ok=$(kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.status.sync.status}/{.status.health.status}{"\n"}{end}' | grep -vc '^Synced/Healthy$' || true)
+  [[ "$not_ok" == "0" ]] && break
+  sleep 10
+done
+kubectl get nodes
+kubectl -n argocd get applications
+[[ "$not_ok" == "0" ]] && echo "Platform is up." || echo "WARNING: some apps are not Synced/Healthy yet (see above)." >&2

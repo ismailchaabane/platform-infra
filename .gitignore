@@ -3,6 +3,7 @@
 *.tfstate
 *.tfstate.*
 *.tfvars
+*.tfvars.bak
 !*.tfvars.example
 backend.hcl
 crash.log
