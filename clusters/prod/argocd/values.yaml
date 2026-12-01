@@ -30,8 +30,8 @@ server:
 
 controller:
   resources:
-    requests: { cpu: 100m, memory: 256Mi }
-    limits: { memory: 768Mi }
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1536Mi } # 768Mi OOM-thrashed once kube-prometheus-stack CRDs arrived (troubleshooting #18)
 
 repoServer:
   resources:
