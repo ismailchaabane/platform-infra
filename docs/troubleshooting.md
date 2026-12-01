@@ -443,3 +443,39 @@ Together with `maxUnavailable: 0` and readiness probes, the next two GitOps roll
 **Lesson.** "Rolling update" isn't automatically zero-downtime: measure it under traffic. And when testing a
 shutdown fix, remember the first rollout after it still stops pods that don't have it.
 Screenshot: `step3-09-rollback-zero-downtime.png`.
+
+## 18. ArgoCD stuck "Progressing" forever after adding kube-prometheus-stack
+
+**Symptom.** Every monitoring pod was `Running`, but the `monitoring` app stayed `OutOfSync/Progressing` for 10+
+minutes with `waiting for healthy state of ... CustomResourceDefinition/alertmanagerconfigs... and 72 more resources`.
+No hook Job was stuck.
+
+**Debugging.**
+1. `kubectl -n argocd get sts` showed `argocd-application-controller 0/1`: readiness probe timing out.
+2. `kubectl top pod`: **748Mi used of a 768Mi limit**. The kube-prometheus-stack CRDs are huge (OpenAPI schemas
+   of several MB) and the controller caches every resource and schema in memory, so it GC-thrashed at the limit
+   instead of reconciling.
+
+**Fix.** `clusters/prod/argocd/values.yaml`: controller `requests 512Mi / limits 1536Mi`. Because the controller was
+the thing that was broken, ArgoCD couldn't apply its own fix: pushed to git first, then patched the live StatefulSet
+to the same values (so self-heal agrees with git). The StatefulSet still didn't roll: with the default
+`OrderedReady` policy it **won't replace a pod that isn't Ready**, so the pod had to be deleted by hand.
+All 8 apps `Synced/Healthy` within a minute.
+
+**Lesson.** Size the GitOps controller for the biggest CRDs you'll install, not for today's apps. And a not-Ready
+StatefulSet pod blocks its own rolling update: delete the pod.
+
+## 19. Grafana rejects the admin password from the SealedSecret (401)
+
+**Symptom.** `curl -u admin:<password> /api/org` returned `401`, even though the SealedSecret was `Synced=True`.
+
+**Cause.** The password file was written with `openssl rand ... | tr ... > file`, which keeps the trailing
+newline, and `kubectl create secret --from-file` copies the file byte for byte. The real password was
+`<password>\n`.
+
+**Fix.** Strip the newline (`tr -d '\n'`), reseal, push. Grafana has no persistent storage here, so a restart
+recreates the admin user from the new secret. After that: sealed password `200`, chart default `prom-operator` `401`.
+Note the first restart came too early (ArgoCD hadn't applied the new SealedSecret yet, `generation` still 1):
+wait for the new generation before restarting.
+
+**Lesson.** Use `--from-literal` or `printf '%s'` for secrets, never a file that may end in a newline.
