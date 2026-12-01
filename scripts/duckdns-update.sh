@@ -17,6 +17,11 @@ if [[ ! -s "$TOKEN_FILE" ]]; then
   exit 1
 fi
 
+if ! grep -Eqx '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$TOKEN_FILE"; then
+  echo "$TOKEN_FILE doesn't look like a DuckDNS token (expected xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). Save it again." >&2
+  exit 1
+fi
+
 ip=$(az network public-ip show -g "$RG" -n pip-k3s-server --query ipAddress -o tsv)
 # Token goes in a curl config read from stdin, so it never shows up in the process list.
 answer=$(printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&ip=%s"\n' "$DOMAIN" "$(cat "$TOKEN_FILE")" "$ip" |

@@ -17,6 +17,8 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 10 | 2026-12-01 | 2 · Helm | Sealed Secrets chart repo returns 404 | Chart moved to `bitnami.github.io/sealed-secrets` |
 | 11 | 2026-12-01 | 1 · CI | `tflint` fails: no SSH public key on the runner | Throwaway key generated in the workflow |
 | 12 | 2026-12-01 | 1 · Automation | Tenant blocks app registrations (needed for GitHub → Azure login) | User-assigned managed identity + federated credential |
+| 13 | 2026-12-01 | 1 · Automation | `AADSTS700213`: no matching federated identity (GitHub sends IDs in the subject) | Subject set to the `owner@id/repo@id` form |
+| 14 | 2026-12-01 | 1 · Automation | `AuthorizationFailed` on `networkInterfaces/read` in the workflow | Two read-only permissions added to the custom role |
 
 ---
 
@@ -313,3 +315,55 @@ repo secrets, set by `scripts/set-github-secrets.sh`).
 
 **Lesson.** When a tenant policy blocks the standard path, look for an equivalent you already have rights to.
 Least privilege still applies: the identity can't create, delete or change anything.
+
+---
+
+## 13. `AADSTS700213`: GitHub's OIDC subject includes numeric IDs
+
+**Symptom.** First run of `vm-power`:
+```
+Federated token details:
+ subject claim - repo:<owner>@<owner-id>/platform-infra@<repo-id>:ref:refs/heads/main
+AADSTS700213: No matching federated identity record found for presented assertion subject
+'repo:<owner>@<owner-id>/platform-infra@<repo-id>:ref:refs/heads/main'.
+```
+
+**Cause.** The federated credential expected the classic subject `repo:<owner>/platform-infra:ref:refs/heads/main`.
+This repo's tokens use GitHub's **immutable** subject format, which adds the numeric owner and repo IDs, so a
+renamed or re-created repo with the same name can't take over the identity.
+
+**Fix.** A variable for the repo part of the subject, set to exactly what the failed run printed
+(`terraform/bootstrap/github-actions.tf`):
+```hcl
+subject = "repo:${coalesce(var.github_oidc_repo_claim, var.github_repo)}:ref:refs/heads/main"
+```
+```hcl
+# terraform.tfvars
+github_oidc_repo_claim = "<owner>@<owner-id>/platform-infra@<repo-id>"
+```
+
+**Lesson.** For OIDC, copy the subject from the token itself (the `azure/login` log prints it) instead of
+writing it from memory of the docs.
+
+---
+
+## 14. `AuthorizationFailed` on `networkInterfaces/read` in the workflow
+
+**Symptom.** Login worked, then:
+```
+ERROR: (AuthorizationFailed) The client '***' ... does not have authorization to perform action
+'Microsoft.Network/networkInterfaces/read' over scope '.../networkInterfaces/nic-k3s-agent'
+```
+
+**Cause.** `az vm list -d` ("details", which includes the power state) also reads each VM's NIC and public IP.
+The custom role only had VM permissions.
+
+**Fix.** Two read-only actions added to **VM Power Operator**:
+```hcl
+"Microsoft.Network/networkInterfaces/read",
+"Microsoft.Network/publicIPAddresses/read",
+```
+The next run succeeded and listed both VMs.
+
+**Lesson.** With least-privilege roles, expect one or two missing permissions on the first run. The error names
+exactly the action to add; add only that.

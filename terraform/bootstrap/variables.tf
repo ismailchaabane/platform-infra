@@ -45,3 +45,9 @@ variable "github_repo" {
   description = "owner/repo allowed to use the VM power identity (OIDC), e.g. \"octocat/platform-infra\"."
   type        = string
 }
+
+variable "github_oidc_repo_claim" {
+  description = "Repo part of the OIDC subject exactly as GitHub sends it, e.g. \"octocat@123/platform-infra@456\" (immutable form). Empty = github_repo."
+  type        = string
+  default     = ""
+}

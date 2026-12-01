@@ -19,13 +19,14 @@ resource "azurerm_federated_identity_credential" "github_main" {
   audience            = ["api://AzureADTokenExchange"]
   issuer              = "https://token.actions.githubusercontent.com"
   # Only workflows running on the main branch of this repo can use the identity.
-  subject = "repo:${var.github_repo}:ref:refs/heads/main"
+  # Newer GitHub repos send the immutable form "owner@<id>/repo@<id>" (see troubleshooting #13).
+  subject = "repo:${coalesce(var.github_oidc_repo_claim, var.github_repo)}:ref:refs/heads/main"
 }
 
 resource "azurerm_role_definition" "vm_power_operator" {
   name        = "VM Power Operator (platform)"
   scope       = data.azurerm_subscription.current.id
-  description = "Read, start and deallocate VMs. Nothing else."
+  description = "Read, start and deallocate VMs (plus read-only NIC/IP for status). Nothing else."
 
   permissions {
     actions = [
@@ -34,6 +35,9 @@ resource "azurerm_role_definition" "vm_power_operator" {
       "Microsoft.Compute/virtualMachines/instanceView/read",
       "Microsoft.Compute/virtualMachines/start/action",
       "Microsoft.Compute/virtualMachines/deallocate/action",
+      # read-only, needed by `az vm list -d` to show power state
+      "Microsoft.Network/networkInterfaces/read",
+      "Microsoft.Network/publicIPAddresses/read",
     ]
   }
 

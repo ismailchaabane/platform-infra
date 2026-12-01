@@ -7,3 +7,5 @@ alert_emails      = ["you@example.com"]
 
 # GitHub repo allowed to start/stop the VMs from Actions (OIDC).
 github_repo = "your-user/platform-infra"
+# Repo part of the OIDC subject as GitHub sends it (shown in a failed azure/login run); empty = github_repo.
+github_oidc_repo_claim = ""
