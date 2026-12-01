@@ -1,7 +1,7 @@
 # Prod values for charts/ai-service. The image tag below is changed ONLY by ai-service CI
 # (a commit per deploy); rollback = revert that commit.
 image:
-  tag: "6dedd541d776"
+  tag: "6d4bbbb46506"
 
 ingress:
   enabled: true

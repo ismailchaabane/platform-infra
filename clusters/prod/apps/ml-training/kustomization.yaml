@@ -7,4 +7,4 @@ resources:
   - train-cronjob.yaml
 images:
   - name: ghcr.io/ismailchaabane/ai-service-train
-    newTag: "pending-first-ci-build" # bumped by ai-service CI with the serving tag
+    newTag: "6d4bbbb46506"
