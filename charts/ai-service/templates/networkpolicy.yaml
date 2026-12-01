@@ -1,0 +1,23 @@
+{{- if .Values.networkPolicy.enabled }}
+# Default deny for ai-service pods; only Traefik (kube-system) may reach the API port.
+# Step 4 adds the monitoring namespace (Prometheus scraping /metrics).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ai-service
+  labels: {{- include "ai-service.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "ai-service.selector" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - port: http
+{{- end }}

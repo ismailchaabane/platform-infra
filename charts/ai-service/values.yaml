@@ -1,0 +1,22 @@
+image:
+  repository: ghcr.io/ismailchaabane/ai-service
+  tag: "" # set by CI in clusters/prod/apps/ai-service/values-prod.yaml (git SHA, never "latest")
+  pullPolicy: IfNotPresent
+
+replicas: 2
+port: 8000
+
+resources:
+  requests: { cpu: 25m, memory: 64Mi }
+  limits: { memory: 256Mi }
+
+ingress:
+  enabled: false
+  host: ""
+  clusterIssuer: letsencrypt-prod
+
+pdb:
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true

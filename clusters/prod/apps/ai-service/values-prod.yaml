@@ -1,0 +1,8 @@
+# Prod values for charts/ai-service. The image tag below is changed ONLY by ai-service CI
+# (a commit per deploy); rollback = revert that commit.
+image:
+  tag: "bootstrap"
+
+ingress:
+  enabled: true
+  host: ai.platform-infra.duckdns.org

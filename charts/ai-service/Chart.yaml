@@ -1,0 +1,6 @@
+apiVersion: v2
+name: ai-service
+description: The platform's AI model API (FastAPI). Image tag is set per environment in clusters/<env>/apps/ai-service.
+type: application
+version: 0.1.0
+appVersion: "placeholder"
