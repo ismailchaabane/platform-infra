@@ -1,0 +1,71 @@
+name: mlflow-image
+
+# Builds the MLflow server image (images/mlflow) -> Trivy scan (fails on CRITICAL) -> push to GHCR.
+# Tag = <mlflow version>-<git sha>; the manifest in clusters/prod/platform/mlflow is bumped by hand
+# (an MLflow upgrade can change the DB schema, so it is a deliberate change, not an automatic one).
+
+on:
+  pull_request:
+    paths: ["images/mlflow/**", ".github/workflows/mlflow-image.yml"]
+  push:
+    branches: [main]
+    paths: ["images/mlflow/**", ".github/workflows/mlflow-image.yml"]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/mlflow
+  TRIVY_VERSION: "0.76.2"
+  TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        run: |
+          v=$(grep -oP '^mlflow\[auth\]==\K[0-9.]+' images/mlflow/requirements.txt)
+          echo "tag=${v}-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: build
+        uses: docker/build-push-action@v6
+        with:
+          context: images/mlflow
+          load: true
+          tags: ${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=mlflow
+          cache-to: type=gha,scope=mlflow,mode=max
+
+      - name: smoke test
+        run: docker run --rm "$IMAGE:${{ steps.meta.outputs.tag }}" --version
+
+      - name: image size
+        run: docker image ls "$IMAGE:${{ steps.meta.outputs.tag }}" --format '{{.Repository}}:{{.Tag}}  {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: install trivy (pinned + checksum)
+        run: |
+          f="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSLo "$f" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$f"
+          echo "${TRIVY_SHA256}  $f" | sha256sum -c -
+          tar -xzf "$f" trivy && sudo mv trivy /usr/local/bin/
+
+      - name: trivy scan (fail on CRITICAL)
+        run: trivy image --exit-code 1 --severity CRITICAL --ignore-unfixed --no-progress "$IMAGE:${{ steps.meta.outputs.tag }}"
+
+      - name: push
+        if: github.event_name == 'push'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:${{ steps.meta.outputs.tag }}"
+          echo "pushed \`$IMAGE:${{ steps.meta.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
