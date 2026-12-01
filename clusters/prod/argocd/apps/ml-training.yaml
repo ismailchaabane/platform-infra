@@ -1,0 +1,19 @@
+# Training of the phishing URL detector (step 5): weekly CronJob, logs to MLflow.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ml-training
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ismailchaabane/platform-infra.git
+    targetRevision: main
+    path: clusters/prod/apps/ml-training
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ml-training
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

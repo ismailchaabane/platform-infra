@@ -1,0 +1,62 @@
+# Weekly retraining of the phishing URL detector (code: ai-service repo, training/).
+# Run now:  kubectl -n ml-training create job --from=cronjob/train-phishing train-manual-$(date +%s)
+# The job registers a new model version in MLflow; the promotion gate decides whether it becomes
+# "champion" (served by ai-service). A failed or rejected run never changes production.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: train-phishing
+  namespace: ml-training
+spec:
+  schedule: "0 3 * * 0" # Sunday 03:00 UTC
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 43200 # VMs may be off on Sunday night: run when they're back (within 12 h)
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 1209600 # 14 days
+      template:
+        metadata:
+          labels: { app: train-phishing }
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          affinity:
+            nodeAffinity: # batch work on the Spot node when it's there; an eviction just means a retry
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  preference:
+                    matchExpressions: [{ key: kubernetes.io/hostname, operator: In, values: [k3s-agent] }]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: train
+              image: ghcr.io/ismailchaabane/ai-service-train # tag set in kustomization.yaml (CI)
+              env:
+                - { name: MLFLOW_TRACKING_URI, value: "http://mlflow.mlflow.svc.cluster.local:5000" }
+                - name: TRAINING_DATA_URL
+                  value: https://stplatformeud7n1.blob.core.windows.net/training-data/phiusiil/phiusiil-2024-03-04-0a639fd0.zip
+                - name: ALLOWLIST_URL
+                  value: https://stplatformeud7n1.blob.core.windows.net/training-data/majestic/majestic_million-2026-12-02-f0827c2d.csv
+                - { name: MLFLOW_HTTP_REQUEST_TIMEOUT, value: "300" }
+              envFrom:
+                - secretRef: { name: mlflow-trainer } # MLFLOW_TRACKING_USERNAME / _PASSWORD
+                - secretRef: { name: training-data-sas } # TRAINING_DATA_SAS (read-only)
+              resources:
+                requests: { cpu: "1", memory: 1536Mi } # measured peak 1.06 GB, 2:51 on 2 cores
+                limits: { memory: 2560Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - { name: tmp, emptyDir: { sizeLimit: 1Gi } }
