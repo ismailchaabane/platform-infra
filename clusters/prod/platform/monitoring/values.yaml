@@ -49,6 +49,12 @@ prometheus:
 
 alertmanager:
   alertmanagerSpec:
+    # The whole Alertmanager config is a SealedSecret (manifests/alertmanager-config.sealedsecret.yaml)
+    # because it contains the alert email address and SMTP password, and this repo is public.
+    # Readable version: alertmanager.yaml.tmpl next to this file. Regenerate with
+    # scripts/seal-alertmanager-config.sh.
+    useExistingSecret: true
+    configSecret: alertmanager-config
     nodeSelector:
       kubernetes.io/hostname: k3s-server
     retention: 120h
