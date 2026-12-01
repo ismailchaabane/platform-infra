@@ -1,5 +1,5 @@
 # MLflow tracking server: Postgres backend store, Azure Blob artifact store, built-in basic auth.
 # Pinned; bump deliberately (MLflow upgrades can add DB migrations, run by the initContainer).
 mlflow[auth]==3.18.0
-psycopg2-binary==2.9.13
+psycopg[binary]==3.3.9  # SQLAlchemy 2.1 maps postgresql:// to psycopg 3
 azure-storage-blob==12.31.1
