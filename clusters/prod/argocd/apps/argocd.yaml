@@ -1,0 +1,36 @@
+# ArgoCD manages its own install: chart from argo-helm, values from this repo.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  project: default
+  sources:
+    - repoURL: https://argoproj.github.io/argo-helm
+      chart: argo-cd
+      targetRevision: 10.20.2 # app v3.6.3
+      helm:
+        releaseName: argocd
+        valueFiles:
+          - $values/clusters/prod/argocd/values.yaml
+    - repoURL: https://github.com/ismailchaabane/platform-infra.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - RespectIgnoreDifferences=true # really leave argocd-secret's data alone when syncing
+  ignoreDifferences:
+    # The admin password is set at bootstrap, outside git.
+    - kind: Secret
+      name: argocd-secret
+      jsonPointers:
+        - /data

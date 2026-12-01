@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-issuers
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4" # after cert-manager's CRDs exist
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ismailchaabane/platform-infra.git
+    targetRevision: main
+    path: clusters/prod/platform/cert-manager
+    directory:
+      include: cluster-issuers.yaml
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff: { duration: 20s, factor: 2, maxDuration: 5m }

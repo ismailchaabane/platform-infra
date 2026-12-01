@@ -1,0 +1,22 @@
+# App-of-apps: the only Application applied by hand (scripts/bootstrap-argocd.sh).
+# Every file in clusters/prod/argocd/apps/ is an Application that ArgoCD then creates and keeps in sync.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ismailchaabane/platform-infra.git
+    targetRevision: main
+    path: clusters/prod/argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

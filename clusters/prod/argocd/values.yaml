@@ -1,0 +1,55 @@
+# argo/argo-cd. Installed once by scripts/bootstrap-argocd.sh, then ArgoCD manages itself (apps/argocd.yaml).
+global:
+  domain: argocd.platform-infra.duckdns.org
+
+configs:
+  params:
+    # TLS ends at Traefik; ArgoCD serves plain HTTP inside the cluster.
+    server.insecure: true
+  cm:
+    # Poll git every 60 s (default 180 s), so commit -> live is short even without a webhook.
+    timeout.reconciliation: 60s
+    # Admin user stays for now (password changed at bootstrap); GitHub SSO can come later.
+    admin.enabled: true
+    exec.enabled: false
+    statusbadge.enabled: true
+  secret:
+    # The admin password is set at bootstrap and must not be reset by every sync.
+    createSecret: true
+
+server:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+    tls: true
+  resources:
+    requests: { cpu: 20m, memory: 96Mi }
+    limits: { memory: 256Mi }
+
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+repoServer:
+  resources:
+    requests: { cpu: 20m, memory: 96Mi }
+    limits: { memory: 512Mi }
+
+applicationSet:
+  resources:
+    requests: { cpu: 10m, memory: 48Mi }
+    limits: { memory: 128Mi }
+
+redis:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+# Not needed yet: no SSO (dex) and no notifications.
+dex:
+  enabled: false
+notifications:
+  enabled: false
