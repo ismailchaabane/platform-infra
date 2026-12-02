@@ -30,6 +30,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 23 | 2026-12-01 | 5 · MLflow | MLflow server `OOMKilled` at 1.5 Gi | 1 worker, job runner + AI gateway off: 379 Mi |
 | 24 | 2026-12-02 | 5 · MLflow | Backup job: Postgres "Connection refused" on every attempt | Wait for Postgres: NetworkPolicy reaches new pods after ~2 s |
 | 25 | 2026-12-02 | 5 · Workstation | Every download times out (pip, curl, gh) but kubectl works | Slow NAT DNS (10–30 s per lookup); worked around, fix noted |
+| 26 | 2026-12-02 | 5 · Training | First training Job: `ModuleNotFoundError: No module named 'skops'` at `log_model` | Open: adopt skops (safer than pickle) with an explicit trusted-types list |
 
 ---
 
@@ -594,3 +595,22 @@ answered in 50 ms. So the network was fine and DNS was slow: the VMware NAT reso
 options) run in a throwaway pod **in the cluster**, which has normal DNS.
 
 **Fix (on the workstation, needs sudo, until reboot):** `sudo resolvectl dns ens33 1.1.1.1 9.9.9.9`.
+
+## 26. First training Job: `No module named 'skops'` when saving the model
+
+**Symptom.** The first in-cluster training run (`train-manual-1`) trained all 4 candidates with the same
+numbers as the local run (deterministic: best `logreg_ngrams_plus_features`, test recall 0.614 at 1.16% FPR),
+then crashed in `mlflow.sklearn.log_model` → `_save_model` → `import skops.io` → `ModuleNotFoundError`.
+Both attempts (`backoffLimit: 1`) failed the same way; nothing was registered, production unchanged.
+
+**Cause.** MLflow 3.18's sklearn flavour saves with **skops** by default instead of pickle. skops is a
+restricted format: loading only rebuilds types on an allow-list, so a tampered model file can't run code
+the way a pickle can. The image didn't include `skops`.
+
+**Fix (next session).** Keep the safer default: add `skops` to the dependencies, and pass an explicit list of
+trusted types (our `app.features` classes + the sklearn/numpy/scipy types skops flags) when saving and
+loading, with a test that saves and loads a trained detector. Not switching back to pickle to make the
+error go away.
+
+**Lesson.** A library's default can change in a security-relevant direction; that's a feature to adopt, not
+an error to silence.
