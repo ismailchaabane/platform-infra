@@ -31,6 +31,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 24 | 2026-12-02 | 5 · MLflow | Backup job: Postgres "Connection refused" on every attempt | Wait for Postgres: NetworkPolicy reaches new pods after ~2 s |
 | 25 | 2026-12-02 | 5 · Workstation | Every download times out (pip, curl, gh) but kubectl works | Slow NAT DNS (10–30 s per lookup); worked around, fix noted |
 | 26 | 2026-12-02 | 5 · Training | First training Job: `ModuleNotFoundError: No module named 'skops'` at `log_model` | skops kept, trusted-types list in our code (not read from the model), save+load test |
+| 27 | 2026-12-04 | 1 · Terraform | Local DNS died mid-apply: `Failed to persist state to backend`, lock not released | `terraform state push errored.tfstate`, then `force-unlock` only if still locked |
 
 ---
 
@@ -626,3 +627,30 @@ detector = skops.io.load(next(Path(d).rglob("model.skops")), trusted=TRUSTED_TYP
 
 **Lesson.** A library's default can change in a security-relevant direction; that's a feature to adopt, not
 an error to silence.
+
+## 27. Local DNS stopped mid-`apply`: state not saved, lock not released
+
+**Symptom.** `up.sh` was updating the NSG for a new home IP when the machine's DNS resolver (the VM's NAT
+DNS) stopped answering. The Azure change itself completed, then:
+
+```
+Error: Failed to persist state to backend
+... written to the file "errored.tfstate" in the current working directory.
+Error: Error releasing the state lock
+dial tcp: lookup <state account>.blob.core.windows.net on 127.0.0.53:53: ... i/o timeout
+```
+
+**Cause.** Not Terraform or Azure: the local resolver. Public resolvers (1.1.1.1) answered fine the whole time.
+
+**Fix.** Point the machine at working DNS (`sudo resolvectl dns ens33 1.1.1.1 8.8.8.8`), then, from
+`terraform/envs/prod`:
+
+```bash
+terraform state push errored.tfstate   # the newest state, with the NSG change in it
+terraform plan                          # if it says "locked": force-unlock <LOCK_ID> (only we run terraform)
+rm errored.tfstate
+```
+
+**Lesson.** Terraform never loses state on a backend error: it writes `errored.tfstate` locally. Push it back
+before running anything else, or the next run plans from the old state.
+
