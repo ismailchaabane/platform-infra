@@ -6,6 +6,9 @@ metadata:
   labels: {{- include "ai-service.labels" . | nindent 4 }}
   annotations:
     cert-manager.io/cluster-issuer: {{ .Values.ingress.clusterIssuer }}
+    {{- if .Values.rateLimit.enabled }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-ai-service-ratelimit@kubernetescrd
+    {{- end }}
 spec:
   ingressClassName: traefik
   tls:
@@ -22,4 +25,17 @@ spec:
                 name: ai-service
                 port:
                   name: http
+{{- end }}
+{{- if and .Values.ingress.enabled .Values.rateLimit.enabled }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: ai-service-ratelimit
+  labels: {{- include "ai-service.labels" . | nindent 4 }}
+spec:
+  rateLimit:
+    average: {{ .Values.rateLimit.average }}
+    burst: {{ .Values.rateLimit.burst }}
+    period: 1s
 {{- end }}

@@ -6,3 +6,14 @@ image:
 ingress:
   enabled: true
   host: ai.platform-infra.duckdns.org
+
+# Serve models:/phishing-url-detector@champion (MLflow user ai-service: READ on the model + experiment).
+mlflow:
+  trackingUri: http://mlflow.mlflow.svc.cluster.local:5000
+  credentialsSecret: mlflow-ai-service
+
+hpa:
+  enabled: true
+
+rateLimit:
+  enabled: true

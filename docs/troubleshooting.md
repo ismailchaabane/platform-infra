@@ -30,7 +30,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 23 | 2026-12-01 | 5 · MLflow | MLflow server `OOMKilled` at 1.5 Gi | 1 worker, job runner + AI gateway off: 379 Mi |
 | 24 | 2026-12-02 | 5 · MLflow | Backup job: Postgres "Connection refused" on every attempt | Wait for Postgres: NetworkPolicy reaches new pods after ~2 s |
 | 25 | 2026-12-02 | 5 · Workstation | Every download times out (pip, curl, gh) but kubectl works | Slow NAT DNS (10–30 s per lookup); worked around, fix noted |
-| 26 | 2026-12-02 | 5 · Training | First training Job: `ModuleNotFoundError: No module named 'skops'` at `log_model` | Open: adopt skops (safer than pickle) with an explicit trusted-types list |
+| 26 | 2026-12-02 | 5 · Training | First training Job: `ModuleNotFoundError: No module named 'skops'` at `log_model` | skops kept, trusted-types list in our code (not read from the model), save+load test |
 
 ---
 
@@ -607,10 +607,22 @@ Both attempts (`backoffLimit: 1`) failed the same way; nothing was registered, p
 restricted format: loading only rebuilds types on an allow-list, so a tampered model file can't run code
 the way a pickle can. The image didn't include `skops`.
 
-**Fix (next session).** Keep the safer default: add `skops` to the dependencies, and pass an explicit list of
-trusted types (our `app.features` classes + the sklearn/numpy/scipy types skops flags) when saving and
-loading, with a test that saves and loads a trained detector. Not switching back to pickle to make the
-error go away.
+**Fix.** Kept the safer default (ai-service `ed1198f`):
+- `skops` added to the dependencies; `app/modelio.py` holds an explicit `TRUSTED_TYPES` list (our 4
+  `app.features` classes, `frozenset`, `OrderedDict`, LightGBM's `Booster`/`LGBMClassifier`; found with
+  `skops.io.get_untrusted_types` on every candidate).
+- The trainer saves with `serialization_format="skops", skops_trusted_types=TRUSTED_TYPES`.
+- **The service does not use `mlflow.sklearn.load_model`.** That function reads the trusted list from the
+  model's own `MLmodel` file, so a tampered model could whitelist dangerous types itself. The service
+  downloads the artifact and calls `skops.io.load(path, trusted=TRUSTED_TYPES)` with the list from our code.
+- `tests/test_modelio.py`: every candidate goes through the real MLflow save path and loads back with
+  identical scores; a file with an unlisted type is refused; a new estimator type fails the test until it's
+  added to the list.
+
+```python
+mlflow.artifacts.download_artifacts(f"models:/{MODEL_NAME}/{mv.version}", dst_path=d)
+detector = skops.io.load(next(Path(d).rglob("model.skops")), trusted=TRUSTED_TYPES)
+```
 
 **Lesson.** A library's default can change in a security-relevant direction; that's a feature to adopt, not
 an error to silence.

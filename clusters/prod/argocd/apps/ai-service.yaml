@@ -5,14 +5,18 @@ metadata:
   namespace: argocd
 spec:
   project: default
-  source:
-    repoURL: https://github.com/ismailchaabane/platform-infra.git
-    targetRevision: main
-    path: charts/ai-service
-    helm:
-      releaseName: ai-service
-      valueFiles:
-        - ../../clusters/prod/apps/ai-service/values-prod.yaml
+  sources:
+    - repoURL: https://github.com/ismailchaabane/platform-infra.git
+      targetRevision: main
+      path: charts/ai-service
+      helm:
+        releaseName: ai-service
+        valueFiles:
+          - ../../clusters/prod/apps/ai-service/values-prod.yaml
+    # SealedSecrets for the namespace (MLflow READ-only credentials)
+    - repoURL: https://github.com/ismailchaabane/platform-infra.git
+      targetRevision: main
+      path: clusters/prod/apps/ai-service/secrets
   destination:
     server: https://kubernetes.default.svc
     namespace: ai-service

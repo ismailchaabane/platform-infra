@@ -303,9 +303,73 @@ def slo():
     return b
 
 
+def model():
+    b = Board("ai-model", "AI model (phishing URL detector)",
+              "The model in production: which version, how fresh, what it answers, how fast, and drift signals. "
+              "Model card: ai-service/docs/model-card.md.", ["ai-service", "ml"])
+    P = 'path="/predict"'
+    b.row("Model in production")
+    b.line([
+        (stat("Served version", f"max(ai_service_model_version{{{NS}}})", "none", thresholds((None, "red"), (1, "green")), 0,
+              "Registry version behind the 'champion' alias. 0 = no model."), 4),
+        (stat("Pods on different versions", f"count(count_values(\"v\", ai_service_model_version{{{NS}}}))", "none",
+              thresholds((None, "green"), (2, "orange")), 0, "1 = all pods agree."), 4),
+        (stat("Model age", f"time() - max(ai_service_model_created_timestamp_seconds{{{NS}}} > 0)", "s",
+              thresholds((None, "green"), (8 * 86400, "orange"), (15 * 86400, "red")), 1,
+              "Since the served version was registered (weekly retraining; alert at 15 days)."), 4),
+        (stat("Predictions/s", f"sum(rate(ai_service_predictions_total{{{NS}}}[5m]))", "reqps",
+              thresholds((None, "blue")), 2), 4),
+        (stat("Phishing share (1h)", f"sum(rate(ai_service_predictions_total{{{NS},verdict=\"phishing\"}}[1h]))"
+              f" / sum(rate(ai_service_predictions_total{{{NS}}}[1h]))", "percentunit", thresholds((None, "blue")), 1), 4),
+        (stat("/predict under 100 ms (30d)", "1 - ai_model:predict_slow:ratio_rate30d", "percentunit",
+              thresholds((None, "red"), (0.99, "green")), 2, "Prediction SLO: 99%."), 4),
+    ], h=4)
+    b.row("Answers")
+    b.line([
+        (ts("Predictions/s by verdict and reason", [t(f"sum by (verdict, reason) (rate(ai_service_predictions_total{{{NS}}}[5m]))",
+            "{{verdict}} ({{reason}})")], "reqps", "reason = model, or allowlist (known popular site, model not consulted).",
+            stack=True), 12),
+        (ts("Phishing share: 6 h vs. 7 days", [t("ai_model:phishing_share:ratio_rate6h", "6h"),
+                                               t("ai_model:phishing_share:ratio_rate7d", "7d")], "percentunit",
+            "Drift alert when the 6 h share is > 2x or < 0.5x the 7-day share (with > 500 predictions).", minv=0), 12),
+    ])
+    b.line([
+        (ts("Score distribution (model-scored URLs)",
+            [t(f"sum by (le) (increase(ai_service_prediction_score_bucket{{{NS}}}[1h]))", "{{le}}")], "none",
+            "Cumulative histogram buckets over 1 h. A shift of mass between buckets = input or model drift.", minv=0), 12),
+        (ts("Mean score (model-scored URLs)",
+            [t(f"sum(rate(ai_service_prediction_score_sum{{{NS}}}[30m])) / sum(rate(ai_service_prediction_score_count{{{NS}}}[30m]))",
+               "mean score")], "none", minv=0, maxv=1), 12),
+    ])
+    b.row("Speed")
+    iq = lambda p: f"histogram_quantile({p}, sum by (le) (rate(ai_service_inference_seconds_bucket{{{NS}}}[5m])))"
+    pq = lambda p: f"histogram_quantile({p}, sum by (le) (rate(http_request_duration_seconds_bucket{{{NS},{P}}}[5m])))"
+    b.line([
+        (ts("Inference time p50 / p99 (model only)", [t(iq(0.5), "p50"), t(iq(0.99), "p99")], "s",
+            "Dashed: 20 ms, the promotion gate limit.", th=thresholds((None, "green"), (0.02, "red")), minv=0, draw_th=True), 12),
+        (ts("/predict latency p50 / p95 / p99 (app)", [t(pq(0.5), "p50"), t(pq(0.95), "p95"), t(pq(0.99), "p99")], "s",
+            "Dashed: 100 ms, the prediction SLO threshold.", th=thresholds((None, "green"), (0.1, "red")), minv=0, draw_th=True), 12),
+    ])
+    b.row("Registry & scaling")
+    b.line([
+        (ts("Registry polls and model loads", [t(f"sum by (result) (increase(ai_service_model_polls_total{{{NS}}}[15m]))", "poll {{result}}"),
+                                               t(f"sum by (result) (increase(ai_service_model_loads_total{{{NS}}}[15m]))", "load {{result}}")],
+            "none", "Pods poll MLflow every 5 min; a load happens only when the champion changes.", minv=0), 12),
+        (ts("Replicas (HPA)", [t(f"kube_horizontalpodautoscaler_status_current_replicas{{{NS}}}", "current"),
+                               t(f"kube_horizontalpodautoscaler_status_desired_replicas{{{NS}}}", "desired"),
+                               t(f"kube_horizontalpodautoscaler_spec_max_replicas{{{NS}}}", "max")], "none", minv=0), 12),
+    ])
+    b.row("Model alerts")
+    b.line([
+        (ts("Firing model alerts", [t('sum by (alertname) (ALERTS{alertstate="firing",alertname=~"AIModel.*"})', "{{alertname}}")],
+            "none", minv=0), 24),
+    ], h=6)
+    return b
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for board in (ai_service(), cluster(), slo()):
+    for board in (ai_service(), cluster(), slo(), model()):
         path = OUT / f"{board.uid}.json"
         path.write_text(json.dumps(board.json(), indent=2) + "\n")
         print(f"wrote {path.relative_to(OUT.parents[5])} ({len(board.panels)} panels)")

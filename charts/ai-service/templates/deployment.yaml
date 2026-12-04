@@ -5,7 +5,9 @@ metadata:
   name: ai-service
   labels: {{- include "ai-service.labels" . | nindent 4 }}
 spec:
+  {{- if not .Values.hpa.enabled }}
   replicas: {{ .Values.replicas }}
+  {{- end }}
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
@@ -36,10 +38,18 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.port }}
+          {{- if .Values.mlflow.trackingUri }}
+          env:
+            - { name: MLFLOW_TRACKING_URI, value: {{ .Values.mlflow.trackingUri | quote }} }
+            - { name: MODEL_POLL_SECONDS, value: {{ .Values.mlflow.pollSeconds | quote }} }
+            - { name: MLFLOW_HTTP_REQUEST_TIMEOUT, value: "60" }
+          envFrom:
+            - secretRef: { name: {{ required "mlflow.credentialsSecret" .Values.mlflow.credentialsSecret }} }
+          {{- end }}
           startupProbe:
             httpGet: { path: /health, port: http }
             periodSeconds: 2
-            failureThreshold: 30
+            failureThreshold: 60 # imports + first model download can take a while on a cold node
           livenessProbe:
             httpGet: { path: /health, port: http }
             periodSeconds: 10
@@ -57,3 +67,7 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp } # model download (read-only root filesystem)
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 256Mi } }

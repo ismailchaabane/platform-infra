@@ -3,12 +3,32 @@ image:
   tag: "" # set by CI in clusters/prod/apps/ai-service/values-prod.yaml (git SHA, never "latest")
   pullPolicy: IfNotPresent
 
-replicas: 2
+replicas: 2 # ignored when hpa.enabled (the HPA owns the replica count)
 port: 8000
 
+# Model registry. Empty trackingUri = no model: /predict answers 503, /ready stays ready (placeholder mode).
+mlflow:
+  trackingUri: ""
+  credentialsSecret: "" # Secret with MLFLOW_TRACKING_USERNAME / MLFLOW_TRACKING_PASSWORD (READ only)
+  pollSeconds: 300
+
+# The model (~a few MB) + sklearn/lightgbm/mlflow imports need far more than the placeholder did.
+# CPU request is the HPA's 100%: keep it realistic, or the HPA scales on noise.
 resources:
-  requests: { cpu: 25m, memory: 64Mi }
-  limits: { memory: 256Mi }
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 512Mi }
+
+hpa:
+  enabled: false
+  minReplicas: 2 # one per node: survives a Spot eviction
+  maxReplicas: 4
+  cpuUtilization: 70
+
+# Traefik rate limit per client IP on the public ingress (protects the 2-node cluster from one client).
+rateLimit:
+  enabled: false
+  average: 20 # requests/second
+  burst: 40
 
 ingress:
   enabled: false

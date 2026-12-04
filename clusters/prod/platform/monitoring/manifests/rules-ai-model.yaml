@@ -1,0 +1,135 @@
+# The phishing model in production (step 5.5). Metrics come from ai-service's own /metrics
+# (app/main.py, app/model.py). Every alert links to its runbook section.
+#
+# Prediction SLO (docs/slo.md#prediction-latency): 99% of POST /predict are answered in < 100 ms inside the
+# app, over 30 days -> budget 1%. Paged on a 14.4x burn (1h + 5m windows), like the edge SLOs.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ai-model
+  namespace: monitoring
+spec:
+  groups:
+    - name: ai-model.sli
+      interval: 30s
+      rules:
+      - record: ai_model:predict_slow:ratio_rate5m
+        expr: |
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{namespace="ai-service",path="/predict",le="0.1"}[5m]))
+            / sum(rate(http_request_duration_seconds_count{namespace="ai-service",path="/predict"}[5m]))
+          )
+      - record: ai_model:predict_slow:ratio_rate1h
+        expr: |
+          1 - (
+            sum(rate(http_request_duration_seconds_bucket{namespace="ai-service",path="/predict",le="0.1"}[1h]))
+            / sum(rate(http_request_duration_seconds_count{namespace="ai-service",path="/predict"}[1h]))
+          )
+      - record: ai_model:predict_slow:ratio_rate30d
+        expr: |
+          1 - (
+            sum(increase(http_request_duration_seconds_bucket{namespace="ai-service",path="/predict",le="0.1"}[30d]))
+            / sum(increase(http_request_duration_seconds_count{namespace="ai-service",path="/predict"}[30d]))
+          )
+      # Share of "phishing" verdicts: short window vs. the last 7 days (drift signal).
+      - record: ai_model:phishing_share:ratio_rate6h
+        expr: |
+          sum(rate(ai_service_predictions_total{verdict="phishing"}[6h]))
+          / sum(rate(ai_service_predictions_total[6h]))
+      - record: ai_model:phishing_share:ratio_rate7d
+        expr: |
+          sum(rate(ai_service_predictions_total{verdict="phishing"}[7d]))
+          / sum(rate(ai_service_predictions_total[7d]))
+      - record: ai_model:inference_seconds:p99_5m
+        expr: histogram_quantile(0.99, sum by (le) (rate(ai_service_inference_seconds_bucket[5m])))
+
+    - name: ai-model.alerts
+      rules:
+      - alert: AIModelNotLoaded
+        # 0 = the pod has no model (MLflow unreachable at start, or no champion). /ready is false, so
+        # traffic goes to the other pods; if all are like this, AIServiceDown fires too.
+        expr: min by (pod) (ai_service_model_version{namespace="ai-service"}) == 0
+        for: 10m
+        labels: { severity: warning, owner: ml }
+        annotations:
+          summary: "ai-service pod {{ $labels.pod }} has no model loaded for 10 minutes"
+          description: The pod can't load models:/phishing-url-detector@champion. It stays not-ready.
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelnotloaded
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
+      - alert: AIModelVersionsDiverge
+        # Pods poll the registry every 5 min, so a promotion is visible on all pods within ~5 min.
+        expr: count(count_values("version", ai_service_model_version{namespace="ai-service"} > 0)) > 1
+        for: 15m
+        labels: { severity: warning, owner: ml }
+        annotations:
+          summary: ai-service pods serve different model versions for 15 minutes
+          description: A promotion or rollback did not reach every pod (load failing on some of them?).
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelversionsdiverge
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
+      - alert: AIModelLoadFailing
+        expr: sum(increase(ai_service_model_loads_total{namespace="ai-service",result="error"}[30m])) > 0
+        labels: { severity: warning, owner: ml }
+        annotations:
+          summary: ai-service failed to load a new champion model in the last 30 minutes
+          description: Pods keep serving the previous model. Usually a bad artifact or a type missing from TRUSTED_TYPES.
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelloadfailing
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
+      - alert: AIModelRegistryUnreachable
+        # 5-minute polls: > 50% failing over 30 min = MLflow (or auth) broken for ai-service. Serving continues.
+        expr: |
+          sum(rate(ai_service_model_polls_total{namespace="ai-service",result="error"}[30m]))
+          / sum(rate(ai_service_model_polls_total{namespace="ai-service"}[30m])) > 0.5
+        for: 10m
+        labels: { severity: warning, owner: ml }
+        annotations:
+          summary: ai-service can't reach the MLflow registry
+          description: Promotions won't reach production and new pods can't become ready. Running pods keep serving.
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelregistryunreachable
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
+      - alert: AIModelStale
+        # Retraining is weekly (Sunday). Older than 15 days = two runs in a row didn't produce a champion.
+        expr: (time() - max(ai_service_model_created_timestamp_seconds{namespace="ai-service"} > 0)) > 15 * 86400
+        for: 1h
+        labels: { severity: warning, owner: ml }
+        annotations:
+          summary: "The served model is {{ $value | humanizeDuration }} old"
+          description: Weekly retraining hasn't promoted a model for two weeks (failed runs, or the gate keeps refusing).
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelstale
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
+      - alert: AIModelInferenceSlow
+        # The promotion gate requires p99 <= 20 ms; 50 ms sustained means CPU starvation or a bad model.
+        expr: ai_model:inference_seconds:p99_5m > 0.05
+        for: 15m
+        labels: { severity: warning, owner: ml }
+        annotations:
+          summary: "Model inference p99 is {{ $value | humanizeDuration }} (gate: 20 ms)"
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelinferenceslow
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
+      - alert: AIModelVerdictDrift
+        # The phishing share in the last 6 h is more than 2x (or less than half) the 7-day share, with
+        # enough traffic to mean something. Either the inputs changed or the model did.
+        expr: |
+          (
+            ai_model:phishing_share:ratio_rate6h > 2 * ai_model:phishing_share:ratio_rate7d
+            or
+            ai_model:phishing_share:ratio_rate6h < 0.5 * ai_model:phishing_share:ratio_rate7d
+          )
+          and on () sum(increase(ai_service_predictions_total{namespace="ai-service"}[6h])) > 500
+        for: 30m
+        labels: { severity: warning, owner: ml }
+        annotations:
+          summary: "Phishing verdict share drifted: {{ $value | humanizePercentage }} in 6 h vs. the 7-day share"
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelverdictdrift
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
+      - alert: AIModelPredictLatencyBudgetBurnFast
+        expr: |
+          ai_model:predict_slow:ratio_rate1h > (14.4 * 0.01)
+          and
+          ai_model:predict_slow:ratio_rate5m > (14.4 * 0.01)
+        for: 2m
+        labels: { severity: critical, owner: ml }
+        annotations:
+          summary: /predict latency SLO budget burning 14.4x (2% of the 30-day budget per hour)
+          description: More than 14% of /predict calls take over 100 ms inside the app.
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelpredictlatencybudgetburnfast
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model

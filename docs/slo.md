@@ -77,6 +77,19 @@ Known limitation: at low traffic a handful of errors is a large ratio, so the fa
 small absolute numbers. With the generator sending ~240 requests every 5 minutes, one error in a 5-minute
 window is 0.4%, below the 7.2% fast-burn threshold.
 
+## Prediction latency
+
+A third SLO, for the model itself (step 5), measured **inside the app** (`http_request_duration_seconds` with
+`path="/predict"`), so it isolates the model + request handling from network and Traefik:
+
+- **SLO:** 99% of `POST /predict` requests are answered in **< 100 ms** over 30 days → budget 1%.
+- **Alert:** `AIModelPredictLatencyBudgetBurnFast` (critical) at 14.4x over 1 h and 5 min.
+- Why 100 ms: the promotion gate already guarantees model p99 ≤ 20 ms; 100 ms leaves room for request
+  parsing and GC pauses, and is still invisible inside the 500 ms edge SLO.
+
+Model-quality signals (version, age, verdict drift, load failures) are alerts, not SLOs: see
+`clusters/prod/platform/monitoring/manifests/rules-ai-model.yaml` and the [runbook](runbook.md#aimodelnotloaded).
+
 ## Error budget policy
 
 What happens depending on the budget left (it's a personal project, so "the team" is me):

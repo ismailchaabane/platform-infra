@@ -1,6 +1,6 @@
 # Runbook
 
-Every alert with `owner=platform` links here through its `runbook_url` annotation. Each section answers:
+Every alert (`owner=platform` and `owner=ml`) links here through its `runbook_url` annotation. Each section answers:
 what it means, how to confirm it, what to do, how to know it's fixed.
 
 Shortcuts used below:
@@ -188,6 +188,126 @@ k -n cert-manager logs deploy/cert-manager --since=1h | grep -iE "error|fail" | 
 new one). Check the issued date with `k -n <ns> get secret <tls-secret> -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -dates`.
 
 **Fixed when:** the certificate is Ready and `notAfter` is ~90 days away.
+
+## AIModelNotLoaded
+
+**Means:** an ai-service pod has had no model for 10 min (`ai_service_model_version == 0`). It stays
+not-ready, so Traefik sends traffic to the others. If no pod has a model, `AIServiceDown` fires too.
+
+**Confirm:**
+```bash
+k -n ai-service get pods
+k -n ai-service logs deploy/ai-service --tail=50 | grep -i "model\|registry"
+```
+
+**Likely causes:**
+1. MLflow down or unreachable at pod start: see [MLflowDown](#mlflowdown) and
+   [AIModelRegistryUnreachable](#aimodelregistryunreachable). Pods retry every 5 minutes on their own.
+2. No `champion` alias yet (fresh registry, or someone deleted it): set it to the last good version:
+   MLflow UI → Models → phishing-url-detector → version → Aliases, or
+   `MlflowClient().set_registered_model_alias("phishing-url-detector", "champion", "<version>")`.
+3. Load error: see [AIModelLoadFailing](#aimodelloadfailing).
+
+**Fixed when:** the pod is Ready and the "Served version" panel on the AI model dashboard is > 0.
+
+## AIModelVersionsDiverge
+
+**Means:** pods have served different model versions for 15 min. Normal for up to ~5 min after a promotion
+(each pod polls the registry every 5 minutes). Longer means a load fails on some pods.
+
+**Confirm:** `k -n ai-service logs <pod> | grep -i loaded` on each pod; see [AIModelLoadFailing](#aimodelloadfailing).
+
+**Do:** if one pod is stuck, delete it (`k -n ai-service delete pod <pod>`): the new one loads the champion at start.
+
+## AIModelLoadFailing
+
+**Means:** the champion changed but a pod couldn't load it. **Pods keep serving the previous model**; nothing
+is down, but the promotion didn't happen.
+
+**Confirm:** `k -n ai-service logs deploy/ai-service | grep -A5 "loading .* failed"`.
+
+**Likely causes:**
+1. `UntrustedTypesFoundException`: the new model contains a type that isn't in `TRUSTED_TYPES`
+   (`ai-service/app/modelio.py`). The test `tests/test_modelio.py` should have caught it; add the type
+   (after checking it's safe), release, and the pods load it on the next poll.
+2. Artifact download failed (Blob SAS expired → `AuthenticationFailed`): see [MLflowDown](#mlflowdown) cause 3.
+3. Memory: a much bigger model OOM-kills the pod while loading (`k -n ai-service describe pod`, `OOMKilled`).
+
+**Rollback** (if the new version itself is bad): point `champion` back at the previous version (see
+AIModelNotLoaded, cause 2). Pods follow within 5 minutes.
+
+## AIModelRegistryUnreachable
+
+**Means:** more than half of ai-service's registry checks failed for 30+ min. **Serving continues** with the
+model in memory; promotions don't reach production and new pods (HPA scale-up, restarts) can't become ready.
+
+**Confirm:**
+```bash
+k -n ai-service logs deploy/ai-service --tail=30 | grep "registry check failed"
+curl -s -o /dev/null -w '%{http_code}\n' https://mlflow.platform-infra.duckdns.org/health
+```
+
+**Likely causes:** MLflow down ([MLflowDown](#mlflowdown)); the `ai-service` MLflow user lost its permissions
+or its password was rotated without restarting the pods (`401`/`403` in the logs: re-run
+`scripts/mlflow-create-user.sh`, see [mlflow.md](mlflow.md#identities)); NetworkPolicy changed in `mlflow`.
+
+**Fixed when:** the poll panel on the AI model dashboard shows only `ok`.
+
+## AIModelStale
+
+**Means:** the served model was registered more than 15 days ago: two weekly trainings in a row didn't
+produce a champion.
+
+**Confirm:**
+```bash
+k -n ml-training get cronjob train-phishing
+k -n ml-training get jobs --sort-by=.metadata.creationTimestamp | tail -3
+k -n ml-training logs job/<last-job> | grep -i "gate\|error"
+```
+
+**Likely causes:**
+1. Jobs failed (OOM, MLflow down, data SAS expired `403`): fix and re-run
+   `k -n ml-training create job --from=cronjob/train-phishing train-manual-$(date +%s)`.
+2. Jobs ran but the **gate refused** every new model (`gate: failed` tag on the MLflow run, reasons listed). That
+   is the gate working: the old model is still the best one. Investigate the data/metrics before relaxing anything.
+3. VMs were off every Sunday night for longer than the 12 h catch-up window: run it by hand.
+
+## AIModelInferenceSlow
+
+**Means:** model p99 inference time > 50 ms for 15 min (the gate allows 20 ms at promotion).
+
+**Confirm:** AI model dashboard → Speed; AI service dashboard → CPU per pod; `k top pods -n ai-service`.
+
+**Likely causes:** CPU starvation on the node (other workloads, the training job landed on the same node as
+ai-service: check `k get pods -A -o wide`); HPA at max replicas (traffic spike); a new model that is slower
+than the gate measured (then roll back the champion).
+
+## AIModelVerdictDrift
+
+**Means:** the share of `phishing` verdicts in the last 6 h is over 2x or under half its 7-day value, with
+more than 500 predictions. Either the inputs changed or the model did.
+
+**Confirm:** AI model dashboard → Answers. Did the served version change at the same time (Served version
+panel)? Did traffic change (Predictions/s by reason: a jump in `allowlist` means more popular sites asked)?
+
+**Do:**
+1. Version changed at that moment → the new model behaves differently from the old one on real traffic:
+   roll back the champion, then compare the two runs in MLflow.
+2. Same version → the inputs changed (new traffic source, a phishing campaign, the traffic generator was
+   edited). Check the logs; a real shift in inputs is a reason to look at retraining data, not an outage.
+
+The model never sees labels in production, so this is a proxy signal, not accuracy. See the
+[model card](https://github.com/ismailchaabane/ai-service/blob/main/docs/model-card.md#monitoring).
+
+## AIModelPredictLatencyBudgetBurnFast
+
+**Means:** the prediction SLO (99% of `/predict` < 100 ms inside the app, [slo.md](slo.md#prediction-latency))
+is burning 14.4x: > 14% of calls are slow, for 1 h and the last 5 min. Severity: critical.
+
+**Confirm:** AI model dashboard → Speed (is it inference or the rest of the request?); CPU per pod; HPA replicas.
+
+**Do:** if CPU-bound and the HPA is at max → raise `hpa.maxReplicas` (if the nodes have room) or reduce load
+(rate limit); if inference is slow → see [AIModelInferenceSlow](#aimodelinferenceslow).
 
 ## MLflowDown
 
