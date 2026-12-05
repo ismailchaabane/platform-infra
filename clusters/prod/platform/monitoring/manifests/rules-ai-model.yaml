@@ -40,8 +40,9 @@ spec:
         expr: |
           sum(rate(ai_service_predictions_total{verdict="phishing"}[7d]))
           / sum(rate(ai_service_predictions_total[7d]))
-      - record: ai_model:inference_seconds:p99_5m
-        expr: histogram_quantile(0.99, sum by (le) (rate(ai_service_inference_seconds_bucket[5m])))
+      # 30 min, not 5: at ~1 prediction/s per pod a 5-min p99 is the single slowest call (troubleshooting #30).
+      - record: ai_model:inference_seconds:p99_30m
+        expr: histogram_quantile(0.99, sum by (le) (rate(ai_service_inference_seconds_bucket[30m])))
 
     - name: ai-model.alerts
       rules:
@@ -98,7 +99,10 @@ spec:
           dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
       - alert: AIModelInferenceSlow
         # The promotion gate requires p99 <= 20 ms; 50 ms sustained means CPU starvation or a bad model.
-        expr: ai_model:inference_seconds:p99_5m > 0.05
+        # Needs >= 300 inferences in the window: the first calls after a model load are slow (warm-up).
+        expr: |
+          ai_model:inference_seconds:p99_30m > 0.05
+          and on () sum(increase(ai_service_inference_seconds_count{namespace="ai-service"}[30m])) >= 300
         for: 15m
         labels: { severity: warning, owner: ml }
         annotations:

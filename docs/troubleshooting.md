@@ -34,6 +34,8 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 27 | 2026-12-04 | 1 · Terraform | Local DNS died mid-apply: `Failed to persist state to backend`, lock not released | `terraform state push errored.tfstate`, then `force-unlock` only if still locked |
 | 28 | 2026-12-05 | 5 · Training | skops model 538 MB, 38 s to save, 31 s to load (training stalled) | Hashed n-grams (no vocabulary): 41.5 MB, 0.9 s load, same recall |
 | 29 | 2026-12-05 | 5 · Edge | Per-IP rate limit was one bucket for everyone (Traefik saw node IPs) | `externalTrafficPolicy: Local`, Traefik pinned to k3s-server |
+| 30 | 2026-12-05 | 5 · Alerts | `AIModelInferenceSlow` pending right after deploy: p99 62 ms | 30-min window + ≥ 300 calls; warm p99 is 9 ms |
+| 31 | 2026-12-05 | 5 · Backups | MLflow DB backup had **never run** (02:30 UTC, VMs always off then) | Catch-up window 1 h → 24 h (training: 12 h → 4 days) |
 
 ---
 
@@ -700,4 +702,34 @@ there with `nodeSelector` (it was already running there, but nothing guaranteed 
 agent VM (another public IP) sent 30 slow ones: **30/30 `200`**.
 
 **Lesson.** "Per client IP" settings depend on the whole path keeping the IP. Test with two real clients.
+
+## 30. `AIModelInferenceSlow` pending minutes after the first model went live
+
+**Symptom.** Right after the first deploy with a model: `ai_model:inference_seconds:p99_5m` = **62 ms**, alert
+pending (threshold 50 ms). Locally the same model measured p99 2.7 ms.
+
+**Cause.** Low traffic, not a slow model. Each pod had ~80 inferences, 2-3 of them 25-100 ms: the first calls
+after loading (warm-up), while the pod was still at 200-300m CPU from the load. With ~80 samples, a 5-minute
+p99 *is* the slowest call. Warm, 300 calls inside a pod: p50 4.6 ms, **p99 9.3 ms** (with HTTP).
+
+**Fix.** p99 over **30 min**, and the alert needs **≥ 300 inferences** in that window
+(`rules-ai-model.yaml`). Same idea as the volume floor on `AIModelVerdictDrift`.
+
+**Lesson.** A percentile alert needs a minimum sample count; otherwise it alerts on one data point.
+
+## 31. The MLflow database backup had never run
+
+**Symptom.** `MLflowBackupMissing` firing; `kubectl -n mlflow get cronjob` showed `LAST SCHEDULE <none>` after
+3 days.
+
+**Cause.** The backup is scheduled at 02:30 UTC; the VMs are deallocated every night from 22:00 UTC
+(`vm-power`). The CronJob's `startingDeadlineSeconds: 3600` meant "if you missed it by more than 1 h, skip
+it", so every run was skipped. The weekly training (Sunday 03:00 UTC, 12 h window) had the same weakness.
+
+**Fix.** When the cluster starts, the CronJob controller runs the most recent missed schedule if it is within
+`startingDeadlineSeconds`. Backup: **24 h** (it runs at start-up after any night off); training: **4 days**.
+Ran a backup by hand right away (6 s, Complete).
+
+**Lesson.** Schedules written for a 24/7 cluster silently do nothing on a cluster that sleeps. The alert
+caught it; the restore drill had used a manual backup, so it didn't.
 

@@ -11,7 +11,7 @@ spec:
   schedule: "0 3 * * 0" # Sunday 03:00 UTC
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 43200 # VMs may be off on Sunday night: run when they're back (within 12 h)
+  startingDeadlineSeconds: 345600 # VMs are usually off on Sunday night: run when they start, within 4 days (troubleshooting #31)
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:

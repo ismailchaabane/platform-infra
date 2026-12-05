@@ -10,7 +10,7 @@ spec:
   schedule: "30 2 * * *"
   timeZone: Etc/UTC
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 3600 # VMs may be deallocated at 02:30; run when they're back (within 1 h)
+  startingDeadlineSeconds: 86400 # the VMs are usually off at 02:30 UTC: run the missed backup when they start, within 24 h (troubleshooting #31)
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:

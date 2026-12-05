@@ -270,11 +270,11 @@ k -n ml-training logs job/<last-job> | grep -i "gate\|error"
    `k -n ml-training create job --from=cronjob/train-phishing train-manual-$(date +%s)`.
 2. Jobs ran but the **gate refused** every new model (`gate: failed` tag on the MLflow run, reasons listed). That
    is the gate working: the old model is still the best one. Investigate the data/metrics before relaxing anything.
-3. VMs were off every Sunday night for longer than the 12 h catch-up window: run it by hand.
+3. VMs were off from Sunday 03:00 UTC for more than 4 days (the catch-up window): run it by hand.
 
 ## AIModelInferenceSlow
 
-**Means:** model p99 inference time > 50 ms for 15 min (the gate allows 20 ms at promotion).
+**Means:** model p99 inference time > 50 ms over 30 min with at least 300 calls, for 15 min (the gate allows 20 ms at promotion). The first calls after a model load are slower (warm-up); the volume floor keeps them from firing this at low traffic.
 
 **Confirm:** AI model dashboard → Speed; AI service dashboard → CPU per pod; `k top pods -n ai-service`.
 
@@ -347,7 +347,7 @@ k -n mlflow get jobs --sort-by=.metadata.creationTimestamp | tail -3
 k -n mlflow logs job/<last-job> -c dump; k -n mlflow logs job/<last-job> -c upload
 ```
 
-**Likely causes:** the VMs were off for longer than the 1 h catch-up window (expected, nothing to do: run it
+**Likely causes:** the VMs were off for longer than the 24 h catch-up window (expected, nothing to do: run it
 by hand), SAS expired (`403` in the upload log, see above), Postgres down.
 
 **Do:** fix the cause, then run a backup now: `k -n mlflow create job --from=cronjob/mlflow-postgres-backup backup-manual-$(date +%s)`.
