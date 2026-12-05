@@ -1,0 +1,104 @@
+# On-demand load test (step 5.6). Never runs on a schedule (suspend: true). Run it with:
+#   kubectl -n load-test create job --from=cronjob/k6-load load-$(date +%s)
+# It calls the ai-service Service directly (in-cluster), not the public URL: the public ingress is rate
+# limited per client IP and all cluster traffic leaves through one IP. ai-service's NetworkPolicy admits
+# this namespace (charts/ai-service values: networkPolicy.loadTestNamespace). Results: docs/load-test.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: load-test
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: k6-load-script
+  namespace: load-test
+data:
+  script.js: |
+    import http from 'k6/http';
+    import { check } from 'k6';
+
+    const BASE = __ENV.BASE_URL;
+    const PEAK = parseInt(__ENV.PEAK_RPS || '150');
+
+    // Synthetic hostnames (random, so the feature cache doesn't make it look faster than real traffic).
+    const WORDS = ['cedar', 'harbor', 'secure', 'login', 'verify', 'account', 'shop', 'mail', 'update', 'cloud',
+                   'bank', 'photo', 'travel', 'news', 'support', 'apple', 'paypal', 'delta', 'grove', 'pixel'];
+    const TLDS = ['.com', '.es', '.org', '.top', '.xyz', '.net', '.ru', '.io', '.web.app', '.co.uk'];
+    const r = (a) => a[Math.floor(Math.random() * a.length)];
+    const host = () => `${r(WORDS)}${Math.random() < 0.5 ? '-' : ''}${r(WORDS)}${Math.floor(Math.random() * 1000)}${r(TLDS)}`;
+
+    export const options = {
+      scenarios: {
+        ramp: {
+          executor: 'ramping-arrival-rate',
+          startRate: 5, timeUnit: '1s',
+          preAllocatedVUs: 20, maxVUs: 200,
+          stages: [
+            { target: Math.round(PEAK / 3), duration: '1m' },   // warm up
+            { target: Math.round(PEAK / 3), duration: '2m' },   // steady: 2 pods should cope
+            { target: PEAK, duration: '2m' },                   // spike: the HPA must scale out
+            { target: PEAK, duration: '4m' },                   // hold at peak
+            { target: 5, duration: '1m' },                      // back down
+          ],
+        },
+      },
+      thresholds: {
+        http_req_failed: ['rate<0.01'],
+        'http_req_duration{expected_response:true}': ['p(95)<500'],
+      },
+      summaryTrendStats: ['avg', 'p(50)', 'p(95)', 'p(99)', 'max'],
+    };
+
+    export default function () {
+      const res = http.post(`${BASE}/predict`, JSON.stringify({ url: `https://${host()}/login` }),
+                            { headers: { 'Content-Type': 'application/json' }, timeout: '10s' });
+      check(res, { 'predict 200': (x) => x.status === 200 });
+    }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: k6-load
+  namespace: load-test
+spec:
+  suspend: true # manual only
+  schedule: "0 0 1 1 *"
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1200
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: { app: k6-load }
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 12345
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: k6
+              image: grafana/k6:2.4.0
+              args: ["run", "--quiet", "/scripts/script.js"]
+              env:
+                - { name: BASE_URL, value: "http://ai-service.ai-service.svc.cluster.local:8000" }
+                - { name: PEAK_RPS, value: "150" }
+                - { name: K6_NO_USAGE_REPORT, value: "true" }
+              resources:
+                requests: { cpu: 250m, memory: 128Mi }
+                limits: { memory: 512Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: [ALL] }
+              volumeMounts:
+                - { name: script, mountPath: /scripts }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - name: script
+              configMap: { name: k6-load-script }
+            - name: tmp
+              emptyDir: {}

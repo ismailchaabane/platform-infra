@@ -40,6 +40,7 @@ pdb:
 
 networkPolicy:
   enabled: true
+  loadTestNamespace: "" # also admit this namespace (on-demand k6 load tests, step 5.6)
 
 serviceMonitor:
   enabled: true # needs the monitoring.coreos.com CRDs (kube-prometheus-stack)

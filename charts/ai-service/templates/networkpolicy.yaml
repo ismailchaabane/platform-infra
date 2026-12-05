@@ -29,4 +29,12 @@ spec:
               app.kubernetes.io/name: prometheus
       ports:
         - port: http
+    {{- with .Values.networkPolicy.loadTestNamespace }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+      ports:
+        - port: http
+    {{- end }}
 {{- end }}
