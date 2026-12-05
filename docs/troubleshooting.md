@@ -33,6 +33,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 26 | 2026-12-02 | 5 · Training | First training Job: `ModuleNotFoundError: No module named 'skops'` at `log_model` | skops kept, trusted-types list in our code (not read from the model), save+load test |
 | 27 | 2026-12-04 | 1 · Terraform | Local DNS died mid-apply: `Failed to persist state to backend`, lock not released | `terraform state push errored.tfstate`, then `force-unlock` only if still locked |
 | 28 | 2026-12-05 | 5 · Training | skops model 538 MB, 38 s to save, 31 s to load (training stalled) | Hashed n-grams (no vocabulary): 41.5 MB, 0.9 s load, same recall |
+| 29 | 2026-12-05 | 5 · Edge | Per-IP rate limit was one bucket for everyone (Traefik saw node IPs) | `externalTrafficPolicy: Local`, Traefik pinned to k3s-server |
 
 ---
 
@@ -680,4 +681,23 @@ same split, before shipping:
 
 **Lesson.** A safer serialization format can have a different cost model: measure the save/load time and size
 of the real model, not a toy one. The gate's size limit would have refused this model anyway.
+
+## 29. The per-IP rate limit was really one bucket for everyone
+
+**Symptom.** Found by checking, not by an outage. The ai-service rate limit (Traefik `rateLimit`, 20 req/s,
+burst 40, per source IP) worked in a burst test (89 × `200`, 61 × `429`), but Traefik's Service had
+`externalTrafficPolicy: Cluster`.
+
+**Cause.** With `Cluster`, k3s ServiceLB (klipper-lb) forwards to Traefik through the node and rewrites
+the source address to a node IP. Traefik never sees the client's IP, so every client shares one bucket: one
+noisy client gets everybody `429`s.
+
+**Fix.** `externalTrafficPolicy: Local` (the source IP is kept), in the k3s `HelmChartConfig` for Traefik. With
+`Local`, only nodes running a Traefik pod accept traffic. DNS points at k3s-server, so Traefik is pinned
+there with `nodeSelector` (it was already running there, but nothing guaranteed it).
+
+**Proof.** Two clients at once: this machine sent 300 parallel requests (136 × `200`, 164 × `429`) while the
+agent VM (another public IP) sent 30 slow ones: **30/30 `200`**.
+
+**Lesson.** "Per client IP" settings depend on the whole path keeping the IP. Test with two real clients.
 
