@@ -79,9 +79,12 @@ grafana:
   # No persistence: dashboards and datasources are provisioned from git.
   persistence:
     enabled: false
+  # Grafana 13 uses ~290 Mi. At a 384 Mi limit the kernel kept evicting its own (mmapped) binary from the
+  # page cache and re-reading it: ~170 MB/s of reads, agent disk 81% busy, 25-45 s per dashboard, readiness
+  # flapping (troubleshooting #33). Request = real use, limit with room for the page cache.
   resources:
-    requests: { cpu: 50m, memory: 128Mi }
-    limits: { memory: 384Mi }
+    requests: { cpu: 50m, memory: 320Mi }
+    limits: { memory: 768Mi }
   sidecar:
     dashboards:
       enabled: true
