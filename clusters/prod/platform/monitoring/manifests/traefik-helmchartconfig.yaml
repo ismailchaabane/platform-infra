@@ -1,6 +1,9 @@
 # Overrides for the Traefik chart that k3s bundles (k3s merges this into its HelmChart).
 # Traefik is the edge: its metrics are the SLI source, because they also count the 502s
 # users get when no ai-service pod is reachable (the app's own /metrics can't see those).
+# Client IPs: with externalTrafficPolicy Cluster, ServiceLB rewrites the source to a node IP, so per-IP rate
+# limits (ai-service) would be one bucket for everyone (troubleshooting #29). Local keeps the real client IP,
+# but only nodes running Traefik accept traffic: DNS points at k3s-server, so Traefik is pinned there.
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:
@@ -14,3 +17,8 @@ spec:
         buckets: "0.025,0.05,0.1,0.25,0.5,1,2.5,5"
         addServicesLabels: true
         addRoutersLabels: true
+    service:
+      spec:
+        externalTrafficPolicy: Local
+    nodeSelector:
+      kubernetes.io/hostname: k3s-server
