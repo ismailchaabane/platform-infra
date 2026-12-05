@@ -40,8 +40,8 @@ HPA timeline (seconds since start: current/desired replicas @ CPU % of request):
   warming up (same effect as troubleshooting #30).
 - **The HPA scales on a CPU request that is too small.** 100m was sized for the placeholder. It scaled out
   already at ~50 req/s and spent the peak at max replicas, at 190% of target, while latency was still fine:
-  it had no room left to react to more load. A pod really uses ~1.3 m CPU per req/s, so 70% of 100m ≈ 50 req/s
-  for 2 pods. Options: raise the request to ~250m (4 pods would reserve 1 core of the 4 in the cluster) or
+  it had no room left to react to more load. Measured cost: ~2.7m CPU per req/s at 50 req/s (2 pods at 67%),
+  ~5m per req/s at 150 req/s (4 pods at 190%), so 2 pods cross the 70% target at ~50 req/s. Options: raise the request to ~250m (4 pods would reserve 1 core of the 4 in the cluster) or
   raise `maxReplicas`. Kept as is for now; revisit in step 6 (traffic spike experiment).
 
 ## Side effects to expect
