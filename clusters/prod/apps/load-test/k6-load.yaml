@@ -84,7 +84,7 @@ spec:
               image: grafana/k6:2.4.0
               args: ["run", "--quiet", "/scripts/script.js"]
               env:
-                - { name: BASE_URL, value: "http://ai-service.ai-service.svc.cluster.local:8000" }
+                - { name: BASE_URL, value: "http://ai-service.ai-service.svc.cluster.local" } # Service port 80
                 - { name: PEAK_RPS, value: "150" }
                 - { name: K6_NO_USAGE_REPORT, value: "true" }
               resources:
