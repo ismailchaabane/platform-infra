@@ -37,6 +37,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 30 | 2026-12-05 | 5 · Alerts | `AIModelInferenceSlow` pending right after deploy: p99 62 ms | 30-min window + ≥ 300 calls; warm p99 is 9 ms |
 | 31 | 2026-12-05 | 5 · Backups | MLflow DB backup had **never run** (02:30 UTC, VMs always off then) | Catch-up window 1 h → 24 h (training: 12 h → 4 days) |
 | 32 | 2026-12-05 | 5 · Load test | First load test: every request `request timeout`, HPA flat at 3% CPU | Service port is 80, not the container's 8000 |
+| 33 | 2026-12-05 | 4 · Grafana | Grafana 503 / dashboards 24-45 s; agent disk 81% busy | Page-cache thrashing at a 384 Mi limit: 320 Mi request / 768 Mi limit |
 
 ---
 
@@ -747,4 +748,25 @@ the `load-test` namespace (HTTP 200) before re-running the 10-minute test.
 
 **Lesson.** Before a long test, send one request through the exact same path. A flat CPU graph under "load"
 means the load isn't arriving.
+
+## 33. Grafana: 503s and 45-second dashboards (page-cache thrashing)
+
+**Symptom.** Screenshots of the new *AI model* dashboard came out empty; then `grafana login failed: 503`
+(Traefik: `no available server`). Grafana flapped between Ready and not Ready
+(`Readiness probe failed: ... /api/health: context deadline exceeded`). Even the old dashboards took **24-45 s**
+through the API. A restart didn't help. Grafana sat at ~180m CPU with nobody using it.
+
+**Investigation.** Node metrics: the agent's disk **81% busy, 64% iowait**, no CPU steal. Per container:
+Grafana **reading ~170 MB/s** and writing almost nothing. Its memory: ~290 Mi of a **384 Mi** limit.
+
+**Cause.** Page-cache thrashing inside the container's memory limit. Grafana 13 is a large binary that is
+memory-mapped; mapped file pages count against the cgroup limit. With only ~90 Mi of headroom, the kernel kept
+evicting Grafana's own code pages and reading them back from disk on the next access: constant reads,
+slow everything, health checks over their 1 s timeout. The limit was set in step 4 from an idle Grafana.
+
+**Fix.** `grafana.resources`: request 320 Mi (real use), limit **768 Mi**. After the rollout: reads **0 MB/s**,
+agent iowait 0.3%, dashboard API **0.45 s**, Grafana CPU 12m.
+
+**Lesson.** A memory limit just above resident memory doesn't OOM-kill: it makes the process slow and the
+disk busy. When a pod is slow with high reads and no writes, look at memory headroom.
 

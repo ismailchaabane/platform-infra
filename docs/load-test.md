@@ -43,3 +43,13 @@ HPA timeline (seconds since start: current/desired replicas @ CPU % of request):
   it had no room left to react to more load. A pod really uses ~1.3 m CPU per req/s, so 70% of 100m ≈ 50 req/s
   for 2 pods. Options: raise the request to ~250m (4 pods would reserve 1 core of the 4 in the cluster) or
   raise `maxReplicas`. Kept as is for now; revisit in step 6 (traffic spike experiment).
+
+## Side effects to expect
+
+- **Model drift signals.** The test's random hostnames are mostly scored as phishing (the phishing share went
+  to 73% for the hour). About 6 hours later, when the test leaves the 6-hour window but is still in the 7-day
+  one, `AIModelVerdictDrift` can fire (6 h share < half the 7-day share). Expected after a load test:
+  silence it in Alertmanager for 7 days, or ignore it. Synthetic traffic and drift signals don't mix; tagging
+  synthetic requests so the model metrics can exclude them is a step 6 item.
+- **Grafana** became unusable during the first attempts at the screenshot, unrelated to the load test itself
+  (troubleshooting #33).
