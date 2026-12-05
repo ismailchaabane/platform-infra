@@ -36,6 +36,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 29 | 2026-12-05 | 5 · Edge | Per-IP rate limit was one bucket for everyone (Traefik saw node IPs) | `externalTrafficPolicy: Local`, Traefik pinned to k3s-server |
 | 30 | 2026-12-05 | 5 · Alerts | `AIModelInferenceSlow` pending right after deploy: p99 62 ms | 30-min window + ≥ 300 calls; warm p99 is 9 ms |
 | 31 | 2026-12-05 | 5 · Backups | MLflow DB backup had **never run** (02:30 UTC, VMs always off then) | Catch-up window 1 h → 24 h (training: 12 h → 4 days) |
+| 32 | 2026-12-05 | 5 · Load test | First load test: every request `request timeout`, HPA flat at 3% CPU | Service port is 80, not the container's 8000 |
 
 ---
 
@@ -732,4 +733,18 @@ Ran a backup by hand right away (6 s, Complete).
 
 **Lesson.** Schedules written for a 24/7 cluster silently do nothing on a cluster that sleeps. The alert
 caught it; the restore drill had used a manual backup, so it didn't.
+
+## 32. First load test measured nothing: every request timed out
+
+**Symptom.** The first 10-minute k6 load test ran to the end, but ai-service CPU stayed at 3% and the HPA never
+moved. k6 logs: `Post "http://ai-service.ai-service.svc.cluster.local:8000/predict": request timeout`.
+
+**Cause.** The `ai-service` Service listens on port **80** (`targetPort: http` → 8000 in the container). Nothing
+listens on the ClusterIP at 8000, so the packets are dropped (timeout, not "connection refused").
+
+**Fix.** `BASE_URL=http://ai-service.ai-service.svc.cluster.local`. Checked first with a one-off curl pod in
+the `load-test` namespace (HTTP 200) before re-running the 10-minute test.
+
+**Lesson.** Before a long test, send one request through the exact same path. A flat CPU graph under "load"
+means the load isn't arriving.
 
