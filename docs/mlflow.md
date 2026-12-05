@@ -34,7 +34,7 @@ CronJob 02:30 UTC: pg_dump both DBs ──(write-only SAS)──> Azure Blob "db
 |---|---|---|
 | `admin` | people (UI) | everything. Password: `~/.config/platform/mlflow-admin.password` |
 | `trainer` | training Job (step 5.3) | creates runs and model versions in its experiment |
-| `ai-service` | the API (step 5.4) | READ on the registered model only |
+| `ai-service` | the API (step 5.4) | READ on the registered model + its experiment (model files are served through the experiment): `scripts/mlflow-grant.sh` |
 
 ## Secrets
 
