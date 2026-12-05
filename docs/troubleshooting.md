@@ -32,6 +32,7 @@ Newest at the bottom. Screenshots referenced are in the project's `screenshots/`
 | 25 | 2026-12-02 | 5 · Workstation | Every download times out (pip, curl, gh) but kubectl works | Slow NAT DNS (10–30 s per lookup); worked around, fix noted |
 | 26 | 2026-12-02 | 5 · Training | First training Job: `ModuleNotFoundError: No module named 'skops'` at `log_model` | skops kept, trusted-types list in our code (not read from the model), save+load test |
 | 27 | 2026-12-04 | 1 · Terraform | Local DNS died mid-apply: `Failed to persist state to backend`, lock not released | `terraform state push errored.tfstate`, then `force-unlock` only if still locked |
+| 28 | 2026-12-05 | 5 · Training | skops model 538 MB, 38 s to save, 31 s to load (training stalled) | Hashed n-grams (no vocabulary): 41.5 MB, 0.9 s load, same recall |
 
 ---
 
@@ -653,4 +654,30 @@ rm errored.tfstate
 
 **Lesson.** Terraform never loses state on a backend error: it writes `errored.tfstate` locally. Push it back
 before running anything else, or the next run plans from the old state.
+
+## 28. skops: the n-gram model was 538 MB and took 38 s to save
+
+**Symptom.** After the skops fix (#26), the next training Job (`train-manual-2`) was still on the second
+candidate after 9 minutes; the whole run used to take ~3 minutes. Stopped it by hand.
+
+**Cause.** `TfidfVectorizer` keeps a Python dict of its 300k-entry n-gram vocabulary, plus `stop_words_`: every
+n-gram it dropped (over a million here). Pickle writes these in one go; skops writes every dict entry
+separately. Measured on a 1.26M-entry vocabulary: pickle 0.4 s / 26 MB, **skops 38 s / 538 MB to save, 31 s to
+load**. Over the gate's 100 MB size limit, and the service's 512Mi memory limit.
+
+**Fix.** Hash the n-grams instead of keeping a vocabulary: `HashingVectorizer(analyzer="char",
+ngram_range=(2, 5), n_features=2**20, alternate_sign=False, norm=None)` + `TfidfTransformer(sublinear_tf=True)`.
+The model keeps only a fixed-size idf array (numpy, which skops stores natively). Re-measured on the full data,
+same split, before shipping:
+
+| Best model | Vocabulary | Hashed |
+|---|---|---|
+| test recall @ 1% FPR | 0.614 | 0.614 |
+| PR-AUC | 0.883 | 0.883 |
+| sanity flagged | 0/60 | 0/60 |
+| skops size | ≥ 538 MB | 41.5 MB |
+| save / load | 38 s / 31 s | 1.1 s / 0.9 s |
+
+**Lesson.** A safer serialization format can have a different cost model: measure the save/load time and size
+of the real model, not a toy one. The gate's size limit would have refused this model anyway.
 
