@@ -32,4 +32,4 @@ jobs:
       - name: promtool check + test
         run: |
           docker run --rm -v "$PWD:/w" -w /w --entrypoint promtool "$PROMETHEUS_IMAGE" check rules rules/*.yml
-          docker run --rm -v "$PWD:/w" -w /w/tests/rules --entrypoint promtool "$PROMETHEUS_IMAGE" test rules *.test.yml
+          docker run --rm -v "$PWD:/w" -w /w --entrypoint promtool "$PROMETHEUS_IMAGE" test rules tests/rules/*.test.yml
