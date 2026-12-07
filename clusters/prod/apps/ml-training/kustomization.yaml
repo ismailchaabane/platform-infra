@@ -7,4 +7,4 @@ resources:
   - train-cronjob.yaml
 images:
   - name: ghcr.io/ismailchaabane/ai-service-train
-    newTag: "3df2bd8b0f9f"
+    newTag: "17e2dff22e57"
