@@ -33,6 +33,9 @@ spec:
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: DoNotSchedule
           nodeTaintsPolicy: Honor
+          # Spread each revision on its own: counted together with the old pods (that are about to go),
+          # a rolling update put both new replicas on the same node.
+          matchLabelKeys: [pod-template-hash]
           labelSelector:
             matchLabels: {{- include "ai-service.selector" . | nindent 14 }}
       # Reschedule 30 s after a node stops answering, not the default 5 min (postmortem 3).
