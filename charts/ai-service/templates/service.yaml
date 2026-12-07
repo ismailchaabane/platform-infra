@@ -3,6 +3,10 @@ kind: Service
 metadata:
   name: ai-service
   labels: {{- include "ai-service.labels" . | nindent 4 }}
+  {{- if and .Values.ingress.enabled .Values.retry.enabled }}
+  annotations:
+    traefik.ingress.kubernetes.io/service.serverstransport: {{ .Release.Namespace }}-ai-service@kubernetescrd
+  {{- end }}
 spec:
   selector: {{- include "ai-service.selector" . | nindent 4 }}
   ports:

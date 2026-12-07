@@ -18,5 +18,8 @@ hpa:
 rateLimit:
   enabled: true
 
+retry:
+  enabled: true
+
 networkPolicy:
   loadTestNamespace: load-test

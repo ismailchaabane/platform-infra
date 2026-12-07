@@ -30,6 +30,12 @@ rateLimit:
   average: 20 # requests/second
   burst: 40
 
+# Traefik retries a request on another pod when the connection fails (postmortem 3).
+retry:
+  enabled: false
+  attempts: 3
+  dialTimeout: 1s # pods answer in ms on the same VNet; 1 s without a TCP handshake = the node is gone
+
 ingress:
   enabled: false
   host: ""
