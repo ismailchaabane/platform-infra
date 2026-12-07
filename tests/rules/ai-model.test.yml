@@ -115,3 +115,26 @@ tests:
       - expr: ALERTS{alertname="AIModelInferenceSlow"}
         eval_time: 50m
         exp_samples: []
+
+  # Postmortem 4: a model trained on shuffled labels was forced into production at 30 min. The canary
+  # (~18 model-scored known answers per minute) sees 90% wrong from then on.
+  - name: AIModelCanaryWrong fires on a bad model, not on a good one
+    interval: 1m
+    input_series:
+      - series: 'ai_service_canary_predictions_total{namespace="ai-service",reason="model",expected="phishing",verdict="phishing"}'
+        values: '0+8x30 240+1x30'
+      - series: 'ai_service_canary_predictions_total{namespace="ai-service",reason="model",expected="phishing",verdict="legitimate"}'
+        values: '0x30 0+7x30'
+      - series: 'ai_service_canary_predictions_total{namespace="ai-service",reason="model",expected="legitimate",verdict="legitimate"}'
+        values: '0+10x30 300+1x30'
+      - series: 'ai_service_canary_predictions_total{namespace="ai-service",reason="model",expected="legitimate",verdict="phishing"}'
+        values: '0x30 0+9x30'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AIModelCanaryWrong"}
+        eval_time: 30m
+        exp_samples: []
+      - expr: ALERTS{alertname="AIModelCanaryWrong",alertstate="firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="AIModelCanaryWrong",alertstate="firing",owner="ml",severity="critical"}'
+            value: 1

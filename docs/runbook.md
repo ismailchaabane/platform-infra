@@ -272,6 +272,27 @@ k -n ml-training logs job/<last-job> | grep -i "gate\|error"
    is the gate working: the old model is still the best one. Investigate the data/metrics before relaxing anything.
 3. VMs were off from Sunday 03:00 UTC for more than 4 days (the catch-up window): run it by hand.
 
+## AIModelCanaryWrong
+
+**Means:** the k6 canary sends URLs whose right verdict it knows (`X-Expected-Verdict`), and the served model
+got more than 20% of them wrong over 15 minutes (normally 0%). Only model-scored answers count (known-good
+sites never reach the model). Severity: critical: a bad model is serving.
+
+**Confirm:** AI model dashboard → "Canary known answers". Did the served version change just before?
+
+**Do:** roll back the champion now, then investigate:
+```bash
+# point champion at the previous good version (MLflow UI → Models → phishing-url-detector → Aliases, or:)
+MLFLOW_TRACKING_URI=https://mlflow.platform-infra.duckdns.org MLFLOW_TRACKING_USERNAME=admin \
+MLFLOW_TRACKING_PASSWORD="$(cat ~/.config/platform/mlflow-admin.password)" \
+python -c 'from mlflow import MlflowClient; MlflowClient().set_registered_model_alias("phishing-url-detector", "champion", "<good version>")'
+```
+Pods follow within 5 minutes (registry poll). Then check how the bad version got the alias: the gate tags
+every version (`gate`, `gate_reasons`); a version without `gate=passed` was promoted by hand.
+
+If the version did not change, a canary URL may have changed (edited k6 list) or the world did (a canary
+"legitimate" host went bad): check the per-host answers with `curl` before blaming the model.
+
 ## AIModelErrors
 
 **Means:** the model raised on at least one `/predict` call in the last 10 minutes; those calls got a 500

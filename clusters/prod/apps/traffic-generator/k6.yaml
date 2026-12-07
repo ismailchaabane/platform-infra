@@ -44,9 +44,13 @@ data:
     export default function () {
       const r = Math.random();
       if (r < 0.7) {
-        const url = Math.random() < 0.67 ? pick(LEGIT) : pick(PHISH);
-        const res = http.post(`${BASE}/predict`, JSON.stringify({ url }),
-                              { headers: { 'Content-Type': 'application/json', 'X-Traffic-Source': 'canary' }, tags: { path: '/predict' } });
+        // The canary knows the right answer and says so (X-Expected-Verdict): ai-service counts hits and
+        // misses, and AIModelCanaryWrong fires when the model gets these wrong (postmortem 4).
+        const phish = Math.random() >= 0.67;
+        const url = phish ? pick(PHISH) : pick(LEGIT);
+        const headers = { 'Content-Type': 'application/json', 'X-Traffic-Source': 'canary',
+                          'X-Expected-Verdict': phish ? 'phishing' : 'legitimate' };
+        const res = http.post(`${BASE}/predict`, JSON.stringify({ url }), { headers, tags: { path: '/predict' } });
         check(res, { 'predict 200': (x) => x.status === 200 });
       } else {
         // the root page, sometimes the health endpoint (like a monitoring probe would)

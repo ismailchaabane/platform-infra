@@ -338,6 +338,13 @@ def model():
             "Drift alert when the 6 h share is > 2x or < 0.5x the 7-day share (with > 500 predictions).", minv=0), 12),
     ])
     b.line([
+        (ts("Canary known answers (model-scored)",
+            [t(f"sum by (expected, verdict) (rate(ai_service_canary_predictions_total{{{NS},reason=\"model\"}}[5m]))",
+               "expected {{expected}} -> {{verdict}}"),
+             t("ai_model:canary_wrong:ratio_rate15m", "wrong share (15m)")], "none",
+            "k6 canary URLs with a known right answer. Wrong share > 20% fires AIModelCanaryWrong (normal: 0).", minv=0), 24),
+    ])
+    b.line([
         (ts("Score distribution (model-scored URLs)",
             [t(f"sum by (le) (increase(ai_service_prediction_score_bucket{{{NS}}}[1h]))", "{{le}}")], "none",
             "Cumulative histogram buckets over 1 h. A shift of mass between buckets = input or model drift.", minv=0), 12),

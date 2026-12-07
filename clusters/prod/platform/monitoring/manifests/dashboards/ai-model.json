@@ -565,13 +565,20 @@
     },
     {
       "type": "timeseries",
-      "title": "Score distribution (model-scored URLs)",
-      "description": "Cumulative histogram buckets over 1 h. A shift of mass between buckets = input or model drift.",
+      "title": "Canary known answers (model-scored)",
+      "description": "k6 canary URLs with a known right answer. Wrong share > 20% fires AIModelCanaryWrong (normal: 0).",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (le) (increase(ai_service_prediction_score_bucket{namespace=\"ai-service\"}[1h]))",
-          "legendFormat": "{{le}}",
+          "expr": "sum by (expected, verdict) (rate(ai_service_canary_predictions_total{namespace=\"ai-service\",reason=\"model\"}[5m]))",
+          "legendFormat": "expected {{expected}} -> {{verdict}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "ai_model:canary_wrong:ratio_rate15m",
+          "legendFormat": "wrong share (15m)",
           "range": true,
           "instant": false
         }
@@ -615,9 +622,66 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
         "y": 14
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Score distribution (model-scored URLs)",
+      "description": "Cumulative histogram buckets over 1 h. A shift of mass between buckets = input or model drift.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (le) (increase(ai_service_prediction_score_bucket{namespace=\"ai-service\"}[1h]))",
+          "legendFormat": "{{le}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 12,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
       }
     },
     {
@@ -666,7 +730,7 @@
           "sort": "desc"
         }
       },
-      "id": 12,
+      "id": 13,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -675,19 +739,19 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 14
+        "y": 22
       }
     },
     {
       "type": "row",
       "title": "Speed",
-      "id": 13,
+      "id": 14,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 30
       },
       "panels": []
     },
@@ -759,7 +823,7 @@
           "sort": "desc"
         }
       },
-      "id": 14,
+      "id": 15,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -768,7 +832,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 23
+        "y": 31
       }
     },
     {
@@ -846,7 +910,7 @@
           "sort": "desc"
         }
       },
-      "id": 15,
+      "id": 16,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -855,19 +919,19 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 23
+        "y": 31
       }
     },
     {
       "type": "row",
       "title": "Registry & scaling",
-      "id": 16,
+      "id": 17,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 39
       },
       "panels": []
     },
@@ -923,7 +987,7 @@
           "sort": "desc"
         }
       },
-      "id": 17,
+      "id": 18,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -932,7 +996,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 32
+        "y": 40
       }
     },
     {
@@ -994,7 +1058,7 @@
           "sort": "desc"
         }
       },
-      "id": 18,
+      "id": 19,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1003,19 +1067,19 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 32
+        "y": 40
       }
     },
     {
       "type": "row",
       "title": "Model alerts",
-      "id": 19,
+      "id": 20,
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 48
       },
       "panels": []
     },
@@ -1064,7 +1128,7 @@
           "sort": "desc"
         }
       },
-      "id": 20,
+      "id": 21,
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1073,7 +1137,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 41
+        "y": 49
       }
     }
   ]

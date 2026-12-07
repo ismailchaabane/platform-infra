@@ -41,6 +41,15 @@ spec:
         expr: |
           sum(rate(ai_service_predictions_total{namespace="ai-service",source!="load-test",verdict="phishing"}[7d]))
           / sum(rate(ai_service_predictions_total{namespace="ai-service",source!="load-test"}[7d]))
+      # Canary known answers (k6 sends X-Expected-Verdict), model-scored only: allowlisted canary hosts never
+      # reach the model and would hide a bad one. Share of wrong verdicts over 15 min.
+      - record: ai_model:canary_wrong:ratio_rate15m
+        expr: |
+          (
+            (sum(increase(ai_service_canary_predictions_total{namespace="ai-service",reason="model",expected="phishing",verdict="legitimate"}[15m])) or vector(0))
+            + (sum(increase(ai_service_canary_predictions_total{namespace="ai-service",reason="model",expected="legitimate",verdict="phishing"}[15m])) or vector(0))
+          )
+          / sum(increase(ai_service_canary_predictions_total{namespace="ai-service",reason="model"}[15m]))
       # 30 min, not 5: at ~1 prediction/s per pod a 5-min p99 is the single slowest call (troubleshooting #30).
       - record: ai_model:inference_seconds:p99_30m
         expr: histogram_quantile(0.99, sum by (le) (rate(ai_service_inference_seconds_bucket[30m])))
@@ -97,6 +106,19 @@ spec:
           summary: "The served model is {{ $value | humanizeDuration }} old"
           description: Weekly retraining hasn't promoted a model for two weeks (failed runs, or the gate keeps refusing).
           runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelstale
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
+      - alert: AIModelCanaryWrong
+        # The served model gets more than 20% of the canary's known answers wrong (normal: 0%). The fastest
+        # signal of a bad model in production; the drift alert needs hours (postmortem 4).
+        expr: |
+          ai_model:canary_wrong:ratio_rate15m > 0.2
+          and on () sum(increase(ai_service_canary_predictions_total{namespace="ai-service",reason="model"}[15m])) >= 20
+        for: 5m
+        labels: { severity: critical, owner: ml }
+        annotations:
+          summary: "The model gets {{ $value | humanizePercentage }} of the canary's known answers wrong"
+          description: A bad model is serving. Roll the champion alias back to the previous version.
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelcanarywrong
           dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
       - alert: AIModelErrors
         # The model raised on a request (answered 500). Any error is a bug: a model that can't score some
