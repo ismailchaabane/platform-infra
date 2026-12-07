@@ -24,13 +24,21 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         seccompProfile: { type: RuntimeDefault }
-      # Spread over both nodes: a Spot eviction of the agent leaves a replica on the server.
+      # One replica per node, enforced: a Spot eviction of the agent leaves a replica on the server.
+      # ScheduleAnyway let both replicas land on the agent and its eviction took the service down for
+      # 6 min 19 s (postmortem 3). Honor: an unreachable (tainted) node doesn't count, so both replicas can
+      # run on the server while the agent is gone.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels: {{- include "ai-service.selector" . | nindent 14 }}
+      # Reschedule 30 s after a node stops answering, not the default 5 min (postmortem 3).
+      tolerations:
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
       containers:
         - name: ai-service
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
