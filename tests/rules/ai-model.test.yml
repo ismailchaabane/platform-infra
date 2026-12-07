@@ -62,9 +62,10 @@ tests:
       - expr: round(ai_model:phishing_share:ratio_rate6h, 0.01)
         eval_time: 7d6h
         exp_samples:
-          - labels: 'ai_model:phishing_share:ratio_rate6h'
+          - labels: '{}'
             value: 0.1
 
+  # First error at 11 min; rules are evaluated every 5 min, so it fires at the 15-min evaluation.
   - name: AIModelErrors fires on a single model error
     interval: 1m
     input_series:
@@ -75,7 +76,7 @@ tests:
         eval_time: 9m
         exp_samples: []
       - expr: ALERTS{alertname="AIModelErrors",alertstate="firing"}
-        eval_time: 12m
+        eval_time: 16m
         exp_samples:
           - labels: 'ALERTS{alertname="AIModelErrors",alertstate="firing",owner="ml",severity="warning"}'
             value: 1
