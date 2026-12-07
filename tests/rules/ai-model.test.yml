@@ -1,0 +1,116 @@
+# promtool unit tests for clusters/prod/platform/monitoring/manifests/rules-ai-model.yaml.
+# CI (.github/workflows/rules.yml) extracts `.spec` of every PrometheusRule into rules/*.yml, then runs
+#   promtool test rules tests/rules/*.test.yml
+# Alerts are checked through the ALERTS series, so annotation text can change without breaking tests.
+rule_files:
+  - ../../rules/rules-ai-model.yml
+evaluation_interval: 5m
+
+tests:
+  # Retraining fails for two weeks (chaos experiment "retraining fails", docs/postmortems): the served
+  # model was registered at t=0 and never replaced. Silent at 14 days, firing after 15 days + 1 h.
+  - name: AIModelStale fires after 15 days without a new champion
+    interval: 5m
+    input_series:
+      - series: 'ai_service_model_created_timestamp_seconds{namespace="ai-service",pod="a"}'
+        values: '1x4700'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AIModelStale",alertstate="firing"}
+        eval_time: 14d
+        exp_samples: []
+      - expr: ALERTS{alertname="AIModelStale",alertstate="firing"}
+        eval_time: 15d2h
+        exp_samples:
+          - labels: 'ALERTS{alertname="AIModelStale",alertstate="firing",owner="ml",severity="warning"}'
+            value: 1
+
+  # 7 days at 10% phishing (1 prediction/s), then 6 h at 50%: the verdict mix drifted.
+  - name: AIModelVerdictDrift fires on a real shift in the verdict mix
+    interval: 5m
+    input_series:
+      - series: 'ai_service_predictions_total{namespace="ai-service",source="canary",verdict="phishing",reason="model"}'
+        values: '0+30x2016 60630+150x72'
+      - series: 'ai_service_predictions_total{namespace="ai-service",source="canary",verdict="legitimate",reason="model"}'
+        values: '0+270x2016 544470+150x72'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AIModelVerdictDrift",alertstate="firing"}
+        eval_time: 7d
+        exp_samples: []
+      - expr: ALERTS{alertname="AIModelVerdictDrift",alertstate="firing"}
+        eval_time: 7d6h
+        exp_samples:
+          - labels: 'ALERTS{alertname="AIModelVerdictDrift",alertstate="firing",owner="ml",severity="warning"}'
+            value: 1
+
+  # Same steady 10% from the generator, plus a load test of random hosts scored 90% phishing (10/s for
+  # 6 h). Before the source label this looked like drift (docs/load-test.md); now it is ignored.
+  - name: AIModelVerdictDrift ignores load-test traffic
+    interval: 5m
+    input_series:
+      - series: 'ai_service_predictions_total{namespace="ai-service",source="canary",verdict="phishing",reason="model"}'
+        values: '0+30x2088'
+      - series: 'ai_service_predictions_total{namespace="ai-service",source="canary",verdict="legitimate",reason="model"}'
+        values: '0+270x2088'
+      - series: 'ai_service_predictions_total{namespace="ai-service",source="load-test",verdict="phishing",reason="model"}'
+        values: '0x2016 2700+2700x71'
+      - series: 'ai_service_predictions_total{namespace="ai-service",source="load-test",verdict="legitimate",reason="model"}'
+        values: '0x2016 300+300x71'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AIModelVerdictDrift"}
+        eval_time: 7d6h
+        exp_samples: []
+      - expr: round(ai_model:phishing_share:ratio_rate6h, 0.01)
+        eval_time: 7d6h
+        exp_samples:
+          - labels: 'ai_model:phishing_share:ratio_rate6h'
+            value: 0.1
+
+  - name: AIModelErrors fires on a single model error
+    interval: 1m
+    input_series:
+      - series: 'ai_service_model_errors_total{namespace="ai-service",pod="a"}'
+        values: '0x10 1x20'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AIModelErrors",alertstate="firing"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertname="AIModelErrors",alertstate="firing"}
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="AIModelErrors",alertstate="firing",owner="ml",severity="warning"}'
+            value: 1
+
+  # 300 inferences in 30 min (the volume floor), half of them slow: fires. Below the floor: silent.
+  - name: AIModelInferenceSlow needs volume
+    interval: 1m
+    input_series:
+      - series: 'ai_service_inference_seconds_bucket{namespace="ai-service",le="0.05"}'
+        values: '0+5x60'
+      - series: 'ai_service_inference_seconds_bucket{namespace="ai-service",le="0.1"}'
+        values: '0+20x60'
+      - series: 'ai_service_inference_seconds_bucket{namespace="ai-service",le="+Inf"}'
+        values: '0+20x60'
+      - series: 'ai_service_inference_seconds_count{namespace="ai-service"}'
+        values: '0+20x60'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AIModelInferenceSlow",alertstate="firing"}
+        eval_time: 50m
+        exp_samples:
+          - labels: 'ALERTS{alertname="AIModelInferenceSlow",alertstate="firing",owner="ml",severity="warning"}'
+            value: 1
+
+  - name: AIModelInferenceSlow stays silent below 300 calls in 30 min (warm-up outliers, troubleshooting #30)
+    interval: 1m
+    input_series:
+      - series: 'ai_service_inference_seconds_bucket{namespace="ai-service",le="0.05"}'
+        values: '0+1x60'
+      - series: 'ai_service_inference_seconds_bucket{namespace="ai-service",le="0.1"}'
+        values: '0+5x60'
+      - series: 'ai_service_inference_seconds_bucket{namespace="ai-service",le="+Inf"}'
+        values: '0+5x60'
+      - series: 'ai_service_inference_seconds_count{namespace="ai-service"}'
+        values: '0+5x60'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AIModelInferenceSlow"}
+        eval_time: 50m
+        exp_samples: []

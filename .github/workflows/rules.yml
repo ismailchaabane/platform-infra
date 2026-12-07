@@ -1,0 +1,35 @@
+name: rules
+
+# Checks every PrometheusRule (syntax) and runs the alert unit tests in tests/rules/ with promtool.
+# The rule groups are taken from `.spec` of the PrometheusRule manifests; group intervals are dropped so
+# the tests run at their own evaluation_interval (a 16-day test at 30 s would take minutes).
+
+on:
+  pull_request:
+    paths: ["clusters/prod/platform/monitoring/manifests/rules-*.yaml", "tests/rules/**", ".github/workflows/rules.yml"]
+  push:
+    branches: [main]
+    paths: ["clusters/prod/platform/monitoring/manifests/rules-*.yaml", "tests/rules/**", ".github/workflows/rules.yml"]
+
+permissions:
+  contents: read
+
+env:
+  PROMETHEUS_IMAGE: quay.io/prometheus/prometheus:v3.5.0
+
+jobs:
+  promtool:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: extract rule groups
+        run: |
+          mkdir -p rules
+          for f in clusters/prod/platform/monitoring/manifests/rules-*.yaml; do
+            yq '.spec | del(.groups[].interval)' "$f" > "rules/$(basename "${f%.yaml}").yml"
+          done
+          ls -l rules
+      - name: promtool check + test
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w --entrypoint promtool "$PROMETHEUS_IMAGE" check rules rules/*.yml
+          docker run --rm -v "$PWD:/w" -w /w/tests/rules --entrypoint promtool "$PROMETHEUS_IMAGE" test rules *.test.yml

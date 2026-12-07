@@ -272,6 +272,18 @@ k -n ml-training logs job/<last-job> | grep -i "gate\|error"
    is the gate working: the old model is still the best one. Investigate the data/metrics before relaxing anything.
 3. VMs were off from Sunday 03:00 UTC for more than 4 days (the catch-up window): run it by hand.
 
+## AIModelErrors
+
+**Means:** the model raised on at least one `/predict` call in the last 10 minutes; those calls got a 500
+(`ai_service_model_errors_total`). Any count is a bug.
+
+**Confirm:** `k -n ai-service logs deploy/ai-service | grep -A15 "failed on host"` (traceback + the host that
+broke it, cut at 100 characters).
+
+**Do:** reproduce locally with that host (`PhishingDetector.explain([host])` on the same version from MLflow).
+If it started with a new champion, roll back the champion (see [AIModelNotLoaded](#aimodelnotloaded), cause 2)
+and add the input to the tests before the next promotion.
+
 ## AIModelInferenceSlow
 
 **Means:** model p99 inference time > 50 ms over 30 min with at least 300 calls, for 15 min (the gate allows 20 ms at promotion). The first calls after a model load are slower (warm-up); the volume floor keeps them from firing this at low traffic.
@@ -289,6 +301,8 @@ more than 500 predictions. Either the inputs changed or the model did.
 
 **Confirm:** AI model dashboard → Answers. Did the served version change at the same time (Served version
 panel)? Did traffic change (Predictions/s by reason: a jump in `allowlist` means more popular sites asked)?
+
+Load tests are excluded (`X-Traffic-Source: load-test`); the k6 generator's own traffic (`canary`) counts.
 
 **Do:**
 1. Version changed at that moment → the new model behaves differently from the old one on real traffic:

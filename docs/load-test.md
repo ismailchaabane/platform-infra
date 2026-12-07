@@ -46,10 +46,9 @@ HPA timeline (seconds since start: current/desired replicas @ CPU % of request):
 
 ## Side effects to expect
 
-- **Model drift signals.** The test's random hostnames are mostly scored as phishing (the phishing share went
-  to 73% for the hour). About 6 hours later, when the test leaves the 6-hour window but is still in the 7-day
-  one, `AIModelVerdictDrift` can fire (6 h share < half the 7-day share). Expected after a load test:
-  silence it in Alertmanager for 7 days, or ignore it. Synthetic traffic and drift signals don't mix; tagging
-  synthetic requests so the model metrics can exclude them is a step 6 item.
+- **Model drift signals (fixed).** The first test's random hostnames were mostly scored as phishing (the
+  phishing share went to 73% for the hour), which would have fired `AIModelVerdictDrift` about 6 hours later.
+  Since then k6 sends `X-Traffic-Source: load-test` (the generator sends `canary`), the service labels
+  `ai_service_predictions_total` with `source`, and the drift rules and the score histogram leave load tests out.
 - **Grafana** became unusable during the first attempts at the screenshot, unrelated to the load test itself
   (troubleshooting #33).

@@ -308,11 +308,11 @@
     {
       "type": "stat",
       "title": "Phishing share (1h)",
-      "description": "",
+      "description": "Load tests excluded (X-Traffic-Source: load-test).",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(rate(ai_service_predictions_total{namespace=\"ai-service\",verdict=\"phishing\"}[1h])) / sum(rate(ai_service_predictions_total{namespace=\"ai-service\"}[1h]))",
+          "expr": "sum(rate(ai_service_predictions_total{namespace=\"ai-service\",source!=\"load-test\",verdict=\"phishing\"}[1h])) / sum(rate(ai_service_predictions_total{namespace=\"ai-service\",source!=\"load-test\"}[1h]))",
           "legendFormat": "",
           "range": false,
           "instant": true
@@ -438,13 +438,20 @@
     },
     {
       "type": "timeseries",
-      "title": "Predictions/s by verdict and reason",
-      "description": "reason = model, or allowlist (known popular site, model not consulted).",
+      "title": "Predictions/s by verdict, reason and source",
+      "description": "reason = model, or allowlist (known popular site, model not consulted). source = user, canary (k6 generator) or load-test (excluded from drift signals).",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (verdict, reason) (rate(ai_service_predictions_total{namespace=\"ai-service\"}[5m]))",
-          "legendFormat": "{{verdict}} ({{reason}})",
+          "expr": "sum by (verdict, reason, source) (rate(ai_service_predictions_total{namespace=\"ai-service\"}[5m]))",
+          "legendFormat": "{{verdict}} ({{reason}}, {{source}})",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(ai_service_model_errors_total{namespace=\"ai-service\"}[5m]))",
+          "legendFormat": "model errors",
           "range": true,
           "instant": false
         }

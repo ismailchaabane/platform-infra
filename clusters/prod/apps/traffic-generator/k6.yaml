@@ -46,7 +46,7 @@ data:
       if (r < 0.7) {
         const url = Math.random() < 0.67 ? pick(LEGIT) : pick(PHISH);
         const res = http.post(`${BASE}/predict`, JSON.stringify({ url }),
-                              { headers: { 'Content-Type': 'application/json' }, tags: { path: '/predict' } });
+                              { headers: { 'Content-Type': 'application/json', 'X-Traffic-Source': 'canary' }, tags: { path: '/predict' } });
         check(res, { 'predict 200': (x) => x.status === 200 });
       } else {
         // the root page, sometimes the health endpoint (like a monitoring probe would)

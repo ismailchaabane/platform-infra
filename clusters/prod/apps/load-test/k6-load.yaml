@@ -52,7 +52,7 @@ data:
 
     export default function () {
       const res = http.post(`${BASE}/predict`, JSON.stringify({ url: `https://${host()}/login` }),
-                            { headers: { 'Content-Type': 'application/json' }, timeout: '10s' });
+                            { headers: { 'Content-Type': 'application/json', 'X-Traffic-Source': 'load-test' }, timeout: '10s' });
       check(res, { 'predict 200': (x) => x.status === 200 });
     }
 ---

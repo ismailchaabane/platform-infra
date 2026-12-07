@@ -31,15 +31,16 @@ spec:
             sum(increase(http_request_duration_seconds_bucket{namespace="ai-service",path="/predict",le="0.1"}[30d]))
             / sum(increase(http_request_duration_seconds_count{namespace="ai-service",path="/predict"}[30d]))
           )
-      # Share of "phishing" verdicts: short window vs. the last 7 days (drift signal).
+      # Share of "phishing" verdicts: short window vs. the last 7 days (drift signal). Load tests are
+      # excluded (source label from the X-Traffic-Source header): random hosts look like drift.
       - record: ai_model:phishing_share:ratio_rate6h
         expr: |
-          sum(rate(ai_service_predictions_total{verdict="phishing"}[6h]))
-          / sum(rate(ai_service_predictions_total[6h]))
+          sum(rate(ai_service_predictions_total{namespace="ai-service",source!="load-test",verdict="phishing"}[6h]))
+          / sum(rate(ai_service_predictions_total{namespace="ai-service",source!="load-test"}[6h]))
       - record: ai_model:phishing_share:ratio_rate7d
         expr: |
-          sum(rate(ai_service_predictions_total{verdict="phishing"}[7d]))
-          / sum(rate(ai_service_predictions_total[7d]))
+          sum(rate(ai_service_predictions_total{namespace="ai-service",source!="load-test",verdict="phishing"}[7d]))
+          / sum(rate(ai_service_predictions_total{namespace="ai-service",source!="load-test"}[7d]))
       # 30 min, not 5: at ~1 prediction/s per pod a 5-min p99 is the single slowest call (troubleshooting #30).
       - record: ai_model:inference_seconds:p99_30m
         expr: histogram_quantile(0.99, sum by (le) (rate(ai_service_inference_seconds_bucket[30m])))
@@ -97,6 +98,16 @@ spec:
           description: Weekly retraining hasn't promoted a model for two weeks (failed runs, or the gate keeps refusing).
           runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelstale
           dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
+      - alert: AIModelErrors
+        # The model raised on a request (answered 500). Any error is a bug: a model that can't score some
+        # input, or a library mismatch the gate didn't catch.
+        expr: sum(increase(ai_service_model_errors_total{namespace="ai-service"}[10m])) > 0
+        labels: { severity: warning, owner: ml }
+        annotations:
+          summary: "The model failed on {{ $value | humanize }} predictions in 10 minutes"
+          description: /predict answered 500 because the model raised. The pod log has the traceback and host.
+          runbook_url: https://github.com/ismailchaabane/platform-infra/blob/main/docs/runbook.md#aimodelerrors
+          dashboard_url: https://grafana.platform-infra.duckdns.org/d/ai-model
       - alert: AIModelInferenceSlow
         # The promotion gate requires p99 <= 20 ms; 50 ms sustained means CPU starvation or a bad model.
         # Needs >= 300 inferences in the window: the first calls after a model load are slow (warm-up).
@@ -118,7 +129,7 @@ spec:
             or
             ai_model:phishing_share:ratio_rate6h < 0.5 * ai_model:phishing_share:ratio_rate7d
           )
-          and on () sum(increase(ai_service_predictions_total{namespace="ai-service"}[6h])) > 500
+          and on () sum(increase(ai_service_predictions_total{namespace="ai-service",source!="load-test"}[6h])) > 500
         for: 30m
         labels: { severity: warning, owner: ml }
         annotations:

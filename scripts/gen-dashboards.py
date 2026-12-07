@@ -308,6 +308,7 @@ def model():
               "The model in production: which version, how fresh, what it answers, how fast, and drift signals. "
               "Model card: ai-service/docs/model-card.md.", ["ai-service", "ml"])
     P = 'path="/predict"'
+    NOLT = 'source!="load-test"'
     b.row("Model in production")
     b.line([
         (stat("Served version", f"max(ai_service_model_version{{{NS}}})", "none", thresholds((None, "red"), (1, "green")), 0,
@@ -319,16 +320,19 @@ def model():
               "Since the served version was registered (weekly retraining; alert at 15 days)."), 4),
         (stat("Predictions/s", f"sum(rate(ai_service_predictions_total{{{NS}}}[5m]))", "reqps",
               thresholds((None, "blue")), 2), 4),
-        (stat("Phishing share (1h)", f"sum(rate(ai_service_predictions_total{{{NS},verdict=\"phishing\"}}[1h]))"
-              f" / sum(rate(ai_service_predictions_total{{{NS}}}[1h]))", "percentunit", thresholds((None, "blue")), 1), 4),
+        (stat("Phishing share (1h)", f"sum(rate(ai_service_predictions_total{{{NS},{NOLT},verdict=\"phishing\"}}[1h]))"
+              f" / sum(rate(ai_service_predictions_total{{{NS},{NOLT}}}[1h]))", "percentunit", thresholds((None, "blue")), 1,
+              "Load tests excluded (X-Traffic-Source: load-test)."), 4),
         (stat("/predict under 100 ms (30d)", "1 - ai_model:predict_slow:ratio_rate30d", "percentunit",
               thresholds((None, "red"), (0.99, "green")), 2, "Prediction SLO: 99%."), 4),
     ], h=4)
     b.row("Answers")
     b.line([
-        (ts("Predictions/s by verdict and reason", [t(f"sum by (verdict, reason) (rate(ai_service_predictions_total{{{NS}}}[5m]))",
-            "{{verdict}} ({{reason}})")], "reqps", "reason = model, or allowlist (known popular site, model not consulted).",
-            stack=True), 12),
+        (ts("Predictions/s by verdict, reason and source", [t(f"sum by (verdict, reason, source) (rate(ai_service_predictions_total{{{NS}}}[5m]))",
+            "{{verdict}} ({{reason}}, {{source}})"),
+            t(f"sum(rate(ai_service_model_errors_total{{{NS}}}[5m]))", "model errors")], "reqps",
+            "reason = model, or allowlist (known popular site, model not consulted). source = user, canary (k6 generator) "
+            "or load-test (excluded from drift signals).", stack=True), 12),
         (ts("Phishing share: 6 h vs. 7 days", [t("ai_model:phishing_share:ratio_rate6h", "6h"),
                                                t("ai_model:phishing_share:ratio_rate7d", "7d")], "percentunit",
             "Drift alert when the 6 h share is > 2x or < 0.5x the 7-day share (with > 500 predictions).", minv=0), 12),

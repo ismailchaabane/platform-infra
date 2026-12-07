@@ -23,3 +23,6 @@ kubeconfig*
 data/
 datasets/
 .venv/
+
+# promtool CI scratch (.github/workflows/rules.yml)
+/rules/
