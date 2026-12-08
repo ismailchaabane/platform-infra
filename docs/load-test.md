@@ -38,11 +38,33 @@ HPA timeline (seconds since start: current/desired replicas @ CPU % of request):
   (99% of `/predict` < 100 ms) held during the whole test, scale-out included.
 - The p99 (57 ms) and max (241 ms) come from the scale-out: new pods take their first requests while still
   warming up (same effect as troubleshooting #30).
-- **The HPA scales on a CPU request that is too small.** 100m was sized for the placeholder. It scaled out
+- **The HPA scaled on a CPU request that was too small.** 100m was sized for the placeholder. It scaled out
   already at ~50 req/s and spent the peak at max replicas, at 190% of target, while latency was still fine:
   it had no room left to react to more load. Measured cost: ~2.7m CPU per req/s at 50 req/s (2 pods at 67%),
-  ~5m per req/s at 150 req/s (4 pods at 190%), so 2 pods cross the 70% target at ~50 req/s. Options: raise the request to ~250m (4 pods would reserve 1 core of the 4 in the cluster) or
-  raise `maxReplicas`. Kept as is for now; revisit in step 6 (traffic spike experiment).
+  ~5m per req/s at 150 req/s (4 pods at 190%). Fixed in step 6: request **250m** (below).
+
+## Re-test after the fix (step 6 traffic-spike experiment, 2026-12-08, request 250m, model v2)
+
+| | 100m (2026-12-05) | **250m, 150 req/s** | **250m, 300 req/s** |
+|---|---|---|---|
+| Requests / errors | 60,298 / 0 | 60,300 / **0** | 120,291 / **0** (9 iterations dropped by k6) |
+| p50 / p95 / p99 / max | 4.5 / 15.3 / 56.6 / 241 ms | 4.8 / 14.9 / **39.5** / 549 ms | 8.7 / 35.2 / 80.1 / 307 ms |
+| Replicas at 50 req/s | 2 → 3 (67% → 90%) | **2** (35–67%) | 3 (73%) |
+| Replicas / CPU at peak | 4 @ 190% (maxed) | 4 @ ~82% | 4 @ ~180% (maxed) |
+| Prediction SLO (worst 5 min, > 100 ms) | held | held | **0.48%** of calls (SLO allows 1%) |
+
+HPA timelines (seconds: current/desired @ CPU % of request):
+
+```
+150 req/s: 0:2/2@4%  64:2/2@67%  76:2/3@80%  93:3/3@63%  256:3/3@76%  273:3/4@82%  285:4/4@91%  303:4/4@108%  332..555:4/4@81-85%  631:4/4@2%
+300 req/s: 33:4/3@18%  81..199:3/3@72-75%  215:3/4@88%  231:4/4@109%  317..559:4/4@172-185%  634:4/4@3%
+```
+
+- With 250m the HPA reacts to the spike instead of to the warm-up: 2 pods handle 50 req/s, the 3rd and 4th
+  pods arrive during the ramp, and 150 req/s runs at the target with room to spare.
+- **300 req/s is the limit of this setup, not of the SLO:** latency stays within the prediction SLO (p99 80 ms),
+  but the HPA is at max replicas at 180%: more load would queue. Next lever: `maxReplicas` 6 (the 4-core
+  cluster has room: ~1.8 cores used by ai-service at 300 req/s), not a larger request.
 
 ## Side effects to expect
 

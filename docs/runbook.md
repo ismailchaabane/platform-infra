@@ -37,11 +37,13 @@ k get nodes
 ```
 
 **Likely causes and fixes:**
-1. **Spot eviction of `k3s-agent`** (`k get nodes` shows it `NotReady`): pods should reschedule onto
-   `k3s-server` within ~5 min (tolerations default 300 s). If they don't, check `k -n ai-service get events`.
-   Restart the VM: `az vm start -g <rg> -n k3s-agent` or `./scripts/up.sh`.
-2. **Bad image / crash** (`CrashLoopBackOff`, `ImagePullBackOff`): roll back in git. Revert the CI commit
-   that bumped `clusters/prod/apps/ai-service/values-prod.yaml`, push, ArgoCD redeploys (~1 min measured).
+1. **Spot eviction of `k3s-agent`** (`k get nodes` shows it `NotReady`): the replica on `k3s-server` keeps
+   serving (one replica per node is enforced, and Traefik retries on the live pod); the evicted replica is
+   recreated on the server ~30 s after the node is unreachable ([postmortem 1](postmortems/01-spot-eviction.md)).
+   If both replicas were on the agent, check the spread constraint. Restart the VM:
+   `az vm start -g rg-platform-prod -n vm-k3s-agent` or `./scripts/up.sh`.
+2. **Bad image / crash** (`CrashLoopBackOff`, `ImagePullBackOff`): roll back in git, see
+   [Rollback a release](#rollback-a-release).
 3. **Readiness failing** (`0/1 Running`): `k -n ai-service logs deploy/ai-service`, then fix forward or roll back.
 4. **NetworkPolicy change** blocking Prometheus only: the service works from outside but `up == 0`.
    Check `k -n ai-service get networkpolicy ai-service -o yaml`.
@@ -408,6 +410,25 @@ For a **real** restore (Postgres volume lost or data corrupted). Practise with
 5. Postmortem: what was lost (runs since the backup), how long it took.
 
 ---
+
+## Rollback a release
+
+Every deploy is one commit by CI (`ai-service: deploy <tag>`). Roll back = revert it (measured: 10 s from push
+to the bad pod gone, [postmortem 4](postmortems/04-bad-release.md)):
+
+```bash
+cd platform-infra && git pull
+git log --oneline -5 -- clusters/prod/apps/ai-service/values-prod.yaml     # find the bad "deploy <tag>" commit
+git revert --no-edit <sha> && git push                                     # (git revert has no -q option)
+k -n argocd annotate app ai-service argocd.argoproj.io/refresh=normal --overwrite   # don't wait for the 60 s poll
+k -n ai-service rollout status deploy/ai-service
+```
+
+Then fix forward in ai-service (a revert commit there deploys a new tag through CI as usual).
+
+**Model rollback** is different: move the `champion` alias (see [AIModelCanaryWrong](#aimodelcanarywrong)).
+Pods follow within 5 minutes; to switch at once, delete the pods one at a time
+(`k -n ai-service delete pod <pod>`, wait for Ready, next): each new pod loads the current champion at start.
 
 ## Built-in kube-prometheus-stack alerts
 

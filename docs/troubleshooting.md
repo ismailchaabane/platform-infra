@@ -770,3 +770,111 @@ agent iowait 0.3%, dashboard API **0.45 s**, Grafana CPU 12m.
 **Lesson.** A memory limit just above resident memory doesn't OOM-kill: it makes the process slow and the
 disk busy. When a pod is slow with high reads and no writes, look at memory headroom.
 
+
+## 34. promtool in CI: `path '*.test.yml' does not exist`
+
+**Symptom.** The new `rules` workflow failed: `promtool: error: path '*.test.yml' does not exist`.
+
+**Cause.** The glob was expanded by the runner's shell in the repository root, then passed to a container
+whose working directory was `tests/rules`: nothing matched, so the literal `*.test.yml` reached promtool.
+
+**Fix.** Run the container from the repository root with `tests/rules/*.test.yml`. Two test expectations were
+wrong too: `round()` drops the metric name (expected labels `{}`), and rules evaluated every 5 min see an error at
+11 min only at the 15-min evaluation.
+
+**Lesson.** A shell glob is expanded where the shell runs, not inside the container.
+
+## 35. A Spot eviction took ai-service down for 6 minutes (both replicas on one node)
+
+**Symptom.** Chaos experiment: `az vm simulate-eviction` on the agent → `AIServiceDown`, 633 / 1,082 probe
+requests failed for 6 min 19 s.
+
+**Cause.** `topologySpreadConstraints` with `ScheduleAnyway` is a preference: both replicas were on the agent.
+Pods tolerate an unreachable node for 300 s by default before being moved.
+
+**Fix.** `DoNotSchedule` + `nodeTaintsPolicy: Honor`, `tolerationSeconds: 30`, then #36 and a Traefik retry
+middleware. Re-test: 0 / 353 failed. Full story: [postmortem 1](postmortems/01-spot-eviction.md).
+
+**Lesson.** "Spread over both nodes" has to be enforced and tested, not assumed.
+
+## 36. Even with `DoNotSchedule`, a rolling update put both replicas on the same node
+
+**Symptom.** After #35's fix, the next rollout ended with both new pods on `k3s-agent` again.
+
+**Cause.** The spread is computed over every pod matching the label selector, old ReplicaSet included. With
+two old pods on the server, the new pods were "spread" onto the agent; then the old pods were deleted.
+
+**Fix.** `matchLabelKeys: [pod-template-hash]`: each revision is spread on its own. Next rollout: one per node.
+
+**Lesson.** Topology spread is evaluated at scheduling time only; a rollout changes what it was evaluated against.
+
+## 37. With MLflow down, a new ai-service pod crash-looped instead of waiting
+
+**Symptom.** Chaos experiment (MLflow scaled to 0): a replacement pod restarted every ~2 min; `TargetDown`, no
+`ai_service_*` metrics, so `AIModelNotLoaded` could not fire.
+
+**Cause.** The first model load ran inside the app startup; MLflow's client retries for ~15 minutes, so the
+port never opened and the startup probe (2 min) killed the pod.
+
+**Fix.** First load in the background poller thread (ai-service `80bbdcb`): the pod is up, `/ready` 503,
+`model_version 0`; verified live during the outage. [Postmortem 2](postmortems/02-mlflow-down.md).
+
+**Lesson.** Nothing on the startup path should wait on another service, especially with a retrying client.
+
+## 38. MLflow client retries hid a registry outage from the alert built for it
+
+**Symptom.** In 27 minutes of MLflow outage the serving pod recorded **1** failed registry poll;
+`AIModelRegistryUnreachable` (> 50% failed polls) never fired. A training Job hung 26 min before failing.
+
+**Cause.** MLflow's HTTP client defaults to 7 retries with exponential backoff (and training had a 300 s
+timeout per attempt): each call failed only after many minutes.
+
+**Fix.** ai-service: `MLFLOW_HTTP_REQUEST_TIMEOUT=30`, `MLFLOW_HTTP_REQUEST_MAX_RETRIES=1`. Training: 3 retries,
+and an init container that gives up after 2 min if MLflow is down (re-test: Job failed in ~3 min per attempt).
+
+**Lesson.** A rate-of-failures alert needs failures to be recorded; retries with backoff turn an outage into
+a few slow calls.
+
+## 39. A missing model alias was reported as "registry unreachable"
+
+**Symptom.** Bad-release experiment (alias typo): `AIModelRegistryUnreachable` fired while MLflow was fine.
+
+**Cause.** Every exception of a registry check counted as `result="error"`.
+
+**Fix.** "MLflow answered: not found" is now `result="not_found"`. First attempt matched
+`RESOURCE_DOES_NOT_EXIST` only; the live server answers **`INVALID_PARAMETER_VALUE` "Registered model alias …
+not found."** for a missing alias. Checked with curl, tests now use the exact payloads.
+
+**Lesson.** Match error handling against the real server's answer, not the one you expect.
+
+## 40. Rollback delayed 10 minutes by my own command
+
+**Symptom.** During the bad-release experiment the rollback "ran" but nothing changed; the bad pod stayed.
+
+**Cause.** `git revert --no-edit <sha> -q`: `git revert` has no `-q`; it printed usage and exited, and the
+rest of the script waited for a sync that never came (wrong `KUBECONFIG` in the background shell too).
+
+**Fix.** The exact rollback commands are now in the runbook ([Rollback a release](runbook.md#rollback-a-release)).
+
+**Lesson.** Rehearse the rollback command itself; incident time is not the moment to discover its options.
+
+## 41. A failing test was pushed: `pytest | tail -1` hides the exit code
+
+**Symptom.** A commit with a failing test reached ai-service `main` (CI stopped it at the test step).
+
+**Cause.** `uv run pytest -q | tail -1 && git commit ... && git push`: the pipeline's exit code is `tail`'s (0).
+
+**Fix.** Check the result before committing (`set -o pipefail`, or test first, commit in a separate step).
+
+**Lesson.** `&&` after a pipe tests the last command of the pipe only.
+
+## 42. After a Postgres restart, MLflow's first request got a 503
+
+**Symptom.** Chaos experiment (Postgres pod killed): Postgres was Ready in 2–3 s, but the first MLflow request
+afterwards answered 503 (`psycopg.OperationalError: server closed the connection unexpectedly` in the basic-auth
+`_before_request`); the next one was fine.
+
+**Cause.** A pooled connection to the old Postgres process was reused once before being discarded.
+
+**Fix.** None needed (one request, retried by clients). No data lost: 21 runs, 2 versions, 384 metrics before
+and after. Known, documented.
