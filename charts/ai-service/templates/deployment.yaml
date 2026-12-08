@@ -53,7 +53,11 @@ spec:
           env:
             - { name: MLFLOW_TRACKING_URI, value: {{ .Values.mlflow.trackingUri | quote }} }
             - { name: MODEL_POLL_SECONDS, value: {{ .Values.mlflow.pollSeconds | quote }} }
-            - { name: MLFLOW_HTTP_REQUEST_TIMEOUT, value: "60" }
+            # Fail a registry check in ~1 min, not ~15 (MLflow's default 7 retries with backoff): otherwise
+            # a down registry records almost no failed polls and AIModelRegistryUnreachable can't fire
+            # (postmortem 5). The poller just tries again later.
+            - { name: MLFLOW_HTTP_REQUEST_TIMEOUT, value: "30" }
+            - { name: MLFLOW_HTTP_REQUEST_MAX_RETRIES, value: "1" }
           envFrom:
             - secretRef: { name: {{ required "mlflow.credentialsSecret" .Values.mlflow.credentialsSecret }} }
           {{- end }}

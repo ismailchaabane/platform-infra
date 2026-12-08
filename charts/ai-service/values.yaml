@@ -13,9 +13,12 @@ mlflow:
   pollSeconds: 300
 
 # The model (~a few MB) + sklearn/lightgbm/mlflow imports need far more than the placeholder did.
-# CPU request is the HPA's 100%: keep it realistic, or the HPA scales on noise.
+# CPU request is the HPA's 100%: keep it realistic, or the HPA scales on noise. Measured (load test,
+# docs/load-test.md): ~2.7m CPU per req/s at 50 req/s, ~5m at 150. 100m made 2 pods cross the 70% target
+# at ~50 req/s and spend the 150 req/s peak at max replicas and 190%; 250m: 2 pods hold ~70 req/s, 4 pods
+# ~150 req/s at the target (postmortem 5).
 resources:
-  requests: { cpu: 100m, memory: 256Mi }
+  requests: { cpu: 250m, memory: 256Mi }
   limits: { memory: 512Mi }
 
 hpa:

@@ -36,6 +36,27 @@ spec:
             runAsUser: 10001
             runAsGroup: 10001
             seccompProfile: { type: RuntimeDefault }
+          # Fail in ~2 min when MLflow is down, instead of training for 5 min and then hanging ~30 min in
+          # client retries before the job fails (postmortem 5).
+          initContainers:
+            - name: wait-for-mlflow
+              image: ghcr.io/ismailchaabane/ai-service-train
+              command: ["python", "-c"]
+              args:
+                - |
+                  import sys, time, urllib.request
+                  for i in range(12):
+                      try:
+                          urllib.request.urlopen("http://mlflow.mlflow.svc.cluster.local:5000/health", timeout=5)
+                          sys.exit(0)
+                      except Exception as e:
+                          print(f"MLflow not reachable ({e}), retry {i + 1}/12", flush=True)
+                          time.sleep(10)
+                  sys.exit("MLflow unreachable for 2 minutes: not training")
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
           containers:
             - name: train
               image: ghcr.io/ismailchaabane/ai-service-train # tag set in kustomization.yaml (CI)
@@ -45,7 +66,8 @@ spec:
                   value: https://stplatformeud7n1.blob.core.windows.net/training-data/phiusiil/phiusiil-2024-03-04-0a639fd0.zip
                 - name: ALLOWLIST_URL
                   value: https://stplatformeud7n1.blob.core.windows.net/training-data/majestic/majestic_million-2026-12-02-f0827c2d.csv
-                - { name: MLFLOW_HTTP_REQUEST_TIMEOUT, value: "300" }
+                - { name: MLFLOW_HTTP_REQUEST_TIMEOUT, value: "300" } # the model upload is ~40 MB
+                - { name: MLFLOW_HTTP_REQUEST_MAX_RETRIES, value: "3" } # default 7 with backoff: ~30 min
               envFrom:
                 - secretRef: { name: mlflow-trainer } # MLFLOW_TRACKING_USERNAME / _PASSWORD
                 - secretRef: { name: training-data-sas } # TRAINING_DATA_SAS (read-only)
