@@ -120,9 +120,13 @@ cd .. && KUBECONFIG=~/.kube/platform.yaml ./scripts/bootstrap-argocd.sh
 
 # 5. Secrets that can't be in git (sealed for this cluster's key)
 ./scripts/seal-alertmanager-config.sh        # alert email
-./scripts/seal-mlflow-secrets.sh             # MLflow admin, DB, Blob SAS
-./scripts/mlflow-create-user.sh ai-service && ./scripts/mlflow-grant.sh ai-service registered_model phishing-url-detector READ
-./scripts/seal-training-data-sas.sh
+./scripts/seal-mlflow-secrets.sh all         # MLflow admin, DB, Blob SAS
+./scripts/seal-training-data-sas.sh          # read-only SAS for the training data
+# MLflow identities (trainer: registers models; ai-service: read only), see docs/mlflow.md#identities
+./scripts/mlflow-create-user.sh trainer ml-training clusters/prod/apps/ml-training/mlflow-trainer.sealedsecret.yaml
+./scripts/mlflow-create-user.sh ai-service ai-service clusters/prod/apps/ai-service/secrets/mlflow-ai-service.sealedsecret.yaml
+./scripts/mlflow-grant.sh ai-service registered_model phishing-url-detector READ
+git add clusters && git commit -m "sealed secrets" && git push   # ArgoCD applies them
 ```
 
 Or, after the first build, all of it in one command: `./scripts/up.sh` (starts the VMs, follows a changed home
