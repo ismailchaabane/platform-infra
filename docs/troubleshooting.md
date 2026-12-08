@@ -878,3 +878,16 @@ afterwards answered 503 (`psycopg.OperationalError: server closed the connection
 
 **Fix.** None needed (one request, retried by clients). No data lost: 21 runs, 2 versions, 384 metrics before
 and after. Known, documented.
+
+## 43. Deleting an ArgoCD Application left its resources running
+
+**Symptom.** The step-2 test site was removed by deleting its Application from git; ArgoCD showed it gone, but
+the `test` namespace, nginx, its Ingress and certificate were still there (and the site still answered).
+
+**Cause.** Pruning is done by the parent (root) app on the *Application object* only. The Application's own
+resources are deleted in cascade only if it carries the `resources-finalizer.argocd.argoproj.io` finalizer.
+
+**Fix.** `kubectl delete ns test` (everything of the site was in it). For future removals, add the finalizer
+to the Application first, let it sync, then delete the file.
+
+**Lesson.** In app-of-apps, removing an app from git removes the app, not necessarily what it deployed.
